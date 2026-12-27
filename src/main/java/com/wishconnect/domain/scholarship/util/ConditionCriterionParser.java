@@ -418,8 +418,9 @@ public final class ConditionCriterionParser {
 		if (evidence == null || body == null) {
 			return false;
 		}
-		String text = body.replaceAll("\\s+", " ");
-		String quote = evidence.replaceAll("\\s+", " ").trim();
+		// 따옴표 모양이 달라 인용 위치를 못 찾으면 잘린 인용을 놓친다.
+		String text = UnivNoticeLlmParser.straightenQuotes(body.replaceAll("\\s+", " "));
+		String quote = UnivNoticeLlmParser.straightenQuotes(evidence.replaceAll("\\s+", " ").trim());
 		int start = quote.isEmpty() ? -1 : text.indexOf(quote);
 		return start >= 0 && (ALTERNATIVE_AFTER.matcher(text.substring(start + quote.length())).find()
 				|| ALTERNATIVE_BEFORE.matcher(text.substring(0, start)).find());
