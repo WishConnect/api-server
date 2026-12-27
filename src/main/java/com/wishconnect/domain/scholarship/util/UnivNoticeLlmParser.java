@@ -98,7 +98,7 @@ public class UnivNoticeLlmParser {
 	 * 제목 판별 기준과 제목 동봉 · 자소서/면접 판단 · 공지 종류(RECRUITMENT/RESULT/GUIDE) ·
 	 * 통합 공고 · 제출 방식과 경로 · FINANCIAL_AID_TYPE 정의 축소.
 	 */
-    public static final String PROMPT_VERSION = "v9";
+    public static final String PROMPT_VERSION = "v10";
 
 
 	/** 프롬프트에 나열한 조건 유형과 스키마 enum 이 어긋나지 않도록 한 곳에서 만든다. */
@@ -420,7 +420,16 @@ public class UnivNoticeLlmParser {
 			  "건국대학교 장학복지팀" 처럼 부서·문의처·제출처에 나온 학교는 근거가 아니다.
 			- targetSchoolNames: SPECIFIC 일 때 받을 수 있는 학교를 원문 표기 그대로 전부 적는다.
 			  캠퍼스 표기도 빼지 않는다. "본교" 라고만 쓰여 있으면 빈 배열로 둔다.
-			- targetSchoolEvidence: 위 판단의 근거가 된 원문 문장을 그대로 인용한다. 없으면 UNKNOWN 이다.
+			- targetSchoolEvidence: 위 판단의 근거가 된 원문 문장을 한 글자도 바꾸지 않고 인용한다.
+			  <누가 지원할 수 있는지 말하는 문장>만 근거다 — 지원자격·신청대상·선발대상 문장, 또는 [제목].
+			  다음은 학교 이름이 있어도 근거가 아니다: 용어 설명("등록이란 건국대학교에 등록금을 납부하는 것"),
+			  메뉴·시스템 경로("건국대학교 학사정보시스템 | 장학"), 지급·신청 절차, 부서·문의처·제출처.
+			  SPECIFIC 의 근거 문장에는 학교 이름이나 "본교" 가 <그 문장 안에> 있어야 한다.
+			  "전기공학과 재학생", "38명의 재학생" 처럼 학교가 안 적힌 문장뿐이면 UNKNOWN 이다.
+			  PARTIAL·NATIONWIDE 의 근거 문장에는 대학의 범위가 적혀 있어야 한다.
+			  "국내 4년제 대학 재학생" 은 대학 종류를 제한하므로 NATIONWIDE 가 아니라 PARTIAL 이다.
+			  <근거 문장을 인용할 수 없으면 반드시 UNKNOWN 이다.> 외부 재단 공고라거나 학교 제한이
+			  안 보인다는 이유로 NATIONWIDE 를 고르지 마라. 근거를 "" 로 두고 다른 범위를 고르는 것은 오답이다.
 			- noRestrictionsEvidence: 자격 제한이 없다고 <명시한> 원문 문장만 인용한다("지원자격 제한 없음",
 			  "대학생 누구나 지원 가능"). 자격이 안 적혀 있을 뿐이면 "" 다.
 
