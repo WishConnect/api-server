@@ -30,7 +30,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 @DisplayName("수치 조건 판정")
 class NumericConditionJudgeTest {
 
-	private final ConditionJudge judge = new DefaultConditionJudge();
+	private final ConditionJudge judge = ConditionJudgeFixtures.judge();
 
 	@Nested
 	@DisplayName("평점")

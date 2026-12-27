@@ -1,6 +1,10 @@
 package com.wishconnect.domain.scholarship.eligibility;
 
 
+import static org.mockito.Mockito.mock;
+
+import com.wishconnect.domain.common.repository.MajorRepository;
+import com.wishconnect.domain.common.repository.RegionRepository;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Condition;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Criterion;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.ConditionJudgement;
@@ -21,6 +25,15 @@ final class ConditionJudgeFixtures {
 	static final ConditionJudgement UNSUPPORTED = unknown(UnknownReason.UNSUPPORTED_CONDITION);
 
 	private ConditionJudgeFixtures() {
+	}
+
+	/** 마스터 조회가 필요 없는 조건용. */
+	static ConditionJudge judge() {
+		return judge(mock(MajorRepository.class), mock(RegionRepository.class));
+	}
+
+	static ConditionJudge judge(MajorRepository majors, RegionRepository regions) {
+		return new DefaultConditionJudge(new MembershipJudge(new TargetMasterLookup(majors, regions)));
 	}
 
 	/** 판정은 criterion으로만 분기하므로 분류는 임의의 값이다. */
