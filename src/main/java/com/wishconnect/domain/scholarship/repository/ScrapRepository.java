@@ -26,6 +26,11 @@ public interface ScrapRepository extends JpaRepository<Scrap, Long> {
 	/** 관리자 내리기 전 확인: 이 장학금을 스크랩한 사용자 수. */
 	long countByScholarship_Id(Long scholarshipId);
 
+	/** 장학금별 스크랩 수 [장학금 ID, 건수]. 스크랩이 없는 장학금은 나오지 않는다. */
+	@Query("SELECT s.scholarship.id, COUNT(s) FROM Scrap s "
+			+ "WHERE s.scholarship.id IN :scholarshipIds GROUP BY s.scholarship.id")
+	List<Object[]> countGroupByScholarship(@Param("scholarshipIds") List<Long> scholarshipIds);
+
 	@Query("SELECT s.scholarship.id FROM Scrap s " +
 			"WHERE s.user.id = :userId " +
 			"AND s.scholarship.id IN :scholarshipIds")

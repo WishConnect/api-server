@@ -33,6 +33,12 @@ public interface EssayRepository extends JpaRepository<Essay, Long> {
 	/** 관리자 내리기 전 확인: 이 장학금의 자소서를 상태별로 센다. */
 	long countByScholarship_IdAndStatus(Long scholarshipId, EssayStatus status);
 
+	/** 장학금별 자소서 수 [장학금 ID, 건수]. 주어진 상태는 빼고 센다. */
+	@Query("SELECT e.scholarship.id, COUNT(e) FROM Essay e "
+			+ "WHERE e.scholarship.id IN :scholarshipIds AND e.status <> :excluded GROUP BY e.scholarship.id")
+	List<Object[]> countGroupByScholarshipExcludingStatus(@Param("scholarshipIds") List<Long> scholarshipIds,
+			@Param("excluded") EssayStatus excluded);
+
 
 	/** Archive 진행률 계산용: 여러 Essay의 문항별 완료 개수 일괄 조회 (N+1 방지) */
 	@Query("SELECT eq.essay.id, COUNT(eq), " +

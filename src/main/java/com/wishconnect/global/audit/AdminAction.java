@@ -93,5 +93,7 @@ public enum AdminAction {
 	UNIVERSITY_SYNC_TRIGGER,
 
 	/** 검수 대기(보류) 중인 새 장학금을 관리자가 공개함. 중복·이상 확인을 사람이 대신한 것이다. */
-	SCHOLARSHIP_PUBLISH
+	SCHOLARSHIP_PUBLISH,
+	/** 공개 중이던 장학금을 재점검에서 검수 대기로 돌림. 사용자 스크랩·자소서 목록에서도 사라진다. */
+	SCHOLARSHIP_HOLD
 }

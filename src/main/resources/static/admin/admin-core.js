@@ -201,7 +201,7 @@
 			ENRICH_TRIGGER: '상세·첨부·포스터 자동 보완 실행', MERGE_DETECT_TRIGGER: '중복 탐지 실행', SCHOLARSHIP_MERGE: '중복 병합',
 			SCHOLARSHIP_MERGE_REJECT: '중복 아님 처리', MERGE_CANDIDATE_REOPEN: '중복 아님 취소', AUDIT_RESTORE: '작업 기록 복구',
 			RAW_SCHOLARSHIP_DISMISS: '원문 만료 처리', RAW_SCHOLARSHIP_RESTORE: '원문 만료 되돌리기',
-			SCHOLARSHIP_PUBLISH: '검수 대기 공개',
+			SCHOLARSHIP_PUBLISH: '검수 대기 공개', SCHOLARSHIP_HOLD: '검수 대기 전환',
 			ADMIN_LOGIN_SUCCESS: '관리자 로그인', ADMIN_LOGIN_FAILURE: '로그인 실패', ADMIN_LOGIN_LOCKED: '로그인 잠금', ADMIN_LOGOUT: '로그아웃',
 			LLM_PARSE_TRIGGER: '공지 LLM 파싱·재처리', KOSAF_CONDITION_TRIGGER: '공공데이터 조건 보강(LLM)',
 			ADMIN_REQUEST_FAILED: '실패한 요청', MERGE_CANDIDATE_FAILED: '일괄 처리 실패 후보',
