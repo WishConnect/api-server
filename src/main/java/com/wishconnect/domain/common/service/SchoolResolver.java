@@ -92,7 +92,7 @@ public class SchoolResolver {
 			return named.size() == 1 ? named.get(0) : null;
 		}
 		School main = byName(matcher.group(1));
-		boolean mainCampus = main != null && main.getRegion() != null && main.getRegion().getName().equals(campus);
+		boolean mainCampus = main != null && main.getRegion() != null && main.getRegion().getName().startsWith(campus);
 		return mainCampus && !campuses.isEmpty() ? main : null;
 	}
 
