@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Test;
  */
 class RankingAndMessageRegressionTest {
 
-	private static final String MOSTLY_ELIGIBLE = "지원 자격이 대부분 맞습니다";
 	private static final long INTEREST_ID = 7L;
 
 	@Test
@@ -46,9 +45,9 @@ class RankingAndMessageRegressionTest {
 				.withInterest(INTEREST_ID).curate();
 
 		assertThat(curated.featured()).extracting(ScholarshipCard::scholarshipId).containsExactly(2L);
-		assertThat(curated.featured().get(0).matchReasons()).contains(MOSTLY_ELIGIBLE);
 		assertThat(curated.needsVerificationScholarships()).singleElement().satisfies(card -> {
 			assertThat(card.scholarshipId()).isEqualTo(1L);
+			assertThat(card.matchScore()).isZero();
 			assertThat(card.matchReasons()).noneMatch(reason -> reason.startsWith("지원 자격이"));
 		});
 	}
