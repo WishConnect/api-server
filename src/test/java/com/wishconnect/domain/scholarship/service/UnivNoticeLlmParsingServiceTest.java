@@ -1,5 +1,6 @@
 package com.wishconnect.domain.scholarship.service;
 
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -428,6 +429,7 @@ class UnivNoticeLlmParsingServiceTest {
 		given(llmClient.chat(any()))
 				.willThrow(new CustomException(ErrorCode.LLM_EMPTY_RESPONSE))
 				.willReturn(LLM_RESPONSE);
+		given(scholarshipRepository.save(any(Scholarship.class))).willAnswer(call -> call.getArgument(0));
 
 		var result = service.parse(20, false, false);
 
@@ -702,5 +704,42 @@ class UnivNoticeLlmParsingServiceTest {
 		verify(scholarshipConditionRepository, never()).deleteByScholarship(any());
 		verify(scholarshipDocumentRepository, never()).deleteByScholarship(any());
 		verify(timelineService, never()).mergeFromParsed(any(), any(), any(), any());
+	}
+
+	private Scholarship parseEligibility(String eligibility, String fields) {
+		RawScholarship target = raw(900L, html(BODY + eligibility + "\n"), null, ParseStatus.PENDING);
+		givenPendingTargets(List.of(target));
+		given(llmClient.chat(any())).willReturn(
+				"{\"title\":\"장학생 모집\",\"provider\":\"어느 재단\",\"scholarshipType\":\"EXTERNAL\"," + fields + "}");
+		given(scholarshipRepository.save(any(Scholarship.class))).willAnswer(call -> call.getArgument(0));
+		service.parse(20, false, false);
+		return target.getScholarship();
+	}
+
+	@Test
+	@DisplayName("전국 대상이고 제한이 없다고 적혀 있을 때만 제한 없음이다")
+	void noRestrictionsNeedsEvidence() {
+		String scope = "\"targetSchoolScope\":\"NATIONWIDE\",\"targetSchoolEvidence\":\"전국 대학생 누구나 지원 가능\"";
+
+		Scholarship open = parseEligibility("전국 대학생 누구나 지원 가능",
+				scope + ",\"noRestrictionsEvidence\":\"전국 대학생 누구나 지원 가능\"");
+		assertThat(open.getEligibilityDataStatus()).isEqualTo(DataStatus.NO_RESTRICTIONS);
+		assertThat(open.getNoRestrictionsEvidence()).isEqualTo("전국 대학생 누구나 지원 가능");
+
+		Scholarship silent = parseEligibility("전국 대학생 누구나 지원 가능", scope);
+		assertThat(silent.getEligibilityDataStatus()).isEqualTo(DataStatus.REVIEW_REQUIRED);
+	}
+
+	@Test
+	@DisplayName("범위와 필수 조건이 모두 근거를 가지면 추출 완료, 조건을 하나라도 버렸으면 확인 필요다")
+	void extractedOnlyWhenNothingWasDropped() {
+		String scope = "\"targetSchoolScope\":\"NATIONWIDE\",\"targetSchoolEvidence\":\"전국 대학생 중 2학년 이상\",";
+		String grade = "{\"type\":\"GRADE_LEVEL\",\"evidence\":\"전국 대학생 중 2학년 이상\",\"necessity\":\"REQUIRED\"}";
+		String invented = "{\"type\":\"INCOME_CRITERIA\",\"evidence\":\"소득 3구간 이하인 학생\",\"necessity\":\"REQUIRED\"}";
+
+		assertThat(parseEligibility("전국 대학생 중 2학년 이상", scope + "\"conditions\":[" + grade + "]")
+				.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
+		assertThat(parseEligibility("전국 대학생 중 2학년 이상", scope + "\"conditions\":[" + grade + "," + invented + "]")
+				.getEligibilityDataStatus()).isEqualTo(DataStatus.REVIEW_REQUIRED);
 	}
 }

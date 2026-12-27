@@ -65,7 +65,13 @@ public class ConditionRefBackfillService {
 			if (refs.isEmpty()) {
 				continue;
 			}
-			condition.applyRefs(refs);
+			if (condition.getCriterionStatus() == null) {
+				// 옛 형식의 행은 원문을 다시 확인하지 않았으므로 자동 판정 가능으로 올리지 않는다.
+				condition.applyRefs(refs);
+			} else {
+				StructuredConditionFactory.applyReferences(condition, labels, refs,
+						refResolver.resolvesAll(condition.getConditionType(), labels));
+			}
 			filled++;
 			refCount += refs.size();
 			byType.merge(condition.getConditionType().name(), 1, Integer::sum);

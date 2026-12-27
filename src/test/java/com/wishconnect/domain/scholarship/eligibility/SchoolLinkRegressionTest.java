@@ -16,6 +16,7 @@ import com.wishconnect.domain.common.service.SchoolResolver;
 import com.wishconnect.domain.scholarship.entity.ParseStatus;
 import com.wishconnect.domain.scholarship.entity.RawScholarship;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.repository.NoticeParseLogRepository;
 import com.wishconnect.domain.scholarship.repository.RawScholarshipRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipConditionRepository;
@@ -40,31 +41,42 @@ import org.springframework.test.util.ReflectionTestUtils;
 /**
  * 이슈 #226 회귀 — 학교 연결.
  *
- * <p><b>지금의 잘못된 결과</b>를 단언한다. 고친 작업은 단언을 "고친 뒤 기대 결과"로 바꾼다.
+ * <p>대상 학교는 운영기관 이름이 아니라 원문의 "건국대학교 재학생" 같은 문장으로만 확정한다.
  */
 class SchoolLinkRegressionTest {
 
 	@ParameterizedTest
-	@ValueSource(strings = {"건국대학교 장학복지팀", "건국대학교 총동문회"})
-	@DisplayName("현재: 운영기관에 부서·동문회 이름이 붙으면 원문이 건국대 재학생 대상이어도 학교가 빈다")
-	void schoolStaysEmptyWhenProviderHasSuffix(String provider) {
-		Scholarship parsed = parse(provider);
+	@ValueSource(strings = {"건국대학교 장학복지팀", "건국대학교 총동문회", "건국대학교"})
+	@DisplayName("운영기관 표기와 상관없이 원문의 '건국대학교 재학생'으로 대상 학교를 건국대로 확정한다")
+	void targetSchoolComesFromEvidence(String provider) {
+		Scholarship parsed = parse(provider, "건국대학교 재학생", "건국대학교 재학생");
 
 		assertThat(parsed.getProvider()).isEqualTo(provider);
-		// 고친 뒤 기대 결과: 원문의 "건국대학교 재학생" 을 근거로 대상 학교가 건국대로 확정된다.
-		// 운영기관 이름만으로 확정하면 안 된다. 원문 근거가 없으면 비워 두고 공개를 보류한다.
-		assertThat(parsed.getSchool()).isNull();
+		assertThat(parsed.getTargetSchoolScope()).isEqualTo(TargetSchoolScope.SPECIFIC);
+		assertThat(parsed.getTargetSchools()).containsExactly(EligibilityFixtures.KONKUK);
+		assertThat(parsed.getTargetSchoolEvidence()).isEqualTo("건국대학교 재학생");
 	}
 
 	@Test
-	@DisplayName("대조: 운영기관이 학교 이름 그대로면 school_id 가 채워진다")
-	void schoolIsLinkedWhenProviderIsExactName() {
-		// 고친 뒤 기대 결과: school_id 는 "공고를 낸 학교" 로 유지된다. 이 값만으로 지원 대상 학교를 정하지 않는다.
-		assertThat(parse("건국대학교").getSchool()).isSameAs(EligibilityFixtures.KONKUK);
+	@DisplayName("운영기관이 건국대여도 원문에 대상 학교 근거가 없으면 미확인으로 둔다")
+	void providerAloneIsNotEvidence() {
+		Scholarship parsed = parse("건국대학교", "성적 우수 학생", "건국대학교 재학생");
+
+		assertThat(parsed.getTargetSchoolScope()).isEqualTo(TargetSchoolScope.UNKNOWN);
+		assertThat(parsed.getTargetSchools()).isEmpty();
+		assertThat(parsed.getEligibilityDataStatus()).isEqualTo(EligibilityCriteria.DataStatus.REVIEW_REQUIRED);
+	}
+
+	@Test
+	@DisplayName("school_id 는 공고를 낸 학교로 유지되고, 대상 학교와 따로 저장된다")
+	void schoolIdStillFollowsProvider() {
+		assertThat(parse("건국대학교", "건국대학교 재학생", "건국대학교 재학생").getSchool())
+				.isSameAs(EligibilityFixtures.KONKUK);
+		assertThat(parse("건국대학교 장학복지팀", "건국대학교 재학생", "건국대학교 재학생").getSchool()).isNull();
 	}
 
 	/** 실제 파서와 학교 해석기로 공고 한 건을 처리한다. */
-	private Scholarship parse(String provider) {
+	private Scholarship parse(String provider, String eligibility, String quoted) {
 		SchoolRepository schoolRepository = mock(SchoolRepository.class);
 		when(schoolRepository.findFirstByName(any())).thenReturn(Optional.empty());
 		when(schoolRepository.findAll())
@@ -87,7 +99,7 @@ class SchoolLinkRegressionTest {
 				.source("UNIV_TEST")
 				.sourceId("1")
 				.sourceUrl("https://example.com/notice/1")
-				.rawHtml("<html><body><div class='artclView'>장학생을 모집합니다. 지원자격 : 건국대학교 재학생. "
+				.rawHtml("<html><body><div class='artclView'>장학생을 모집합니다. 지원자격 : " + eligibility + ". "
 						+ "제출서류 : 신청서. 자세한 내용은 담당 부서의 안내를 확인하고 기한 안에 신청하시기 바랍니다."
 						+ "</div></body></html>")
 				.parseStatus(ParseStatus.PENDING)
@@ -97,9 +109,11 @@ class SchoolLinkRegressionTest {
 				eq("UNIV_"), eq(ParseStatus.PENDING), any(Pageable.class))).thenReturn(List.of(raw));
 		when(llmClient.chat(any())).thenReturn("""
 				{"title":"장학생 모집","provider":"%s","documents":["신청서"],
-				 "conditions":[{"type":"UNIVERSITY_TYPE","evidence":"건국대학교 재학생",
-				   "necessity":"REQUIRED","refLabels":[],"operator":null,"valueInt":null,"valueIntMax":null}]}
-				""".formatted(provider));
+				 "conditions":[{"type":"UNIVERSITY_TYPE","evidence":"%s",
+				   "necessity":"REQUIRED","refLabels":[],"operator":null,"valueInt":null,"valueIntMax":null}],
+				 "targetSchoolScope":"SPECIFIC","targetSchoolNames":["건국대학교"],
+				 "targetSchoolEvidence":"%s","noRestrictionsEvidence":""}
+				""".formatted(provider, quoted, quoted));
 		when(scholarshipRepository.findByDedupKey(any())).thenReturn(Optional.empty());
 		when(scholarshipRepository.save(any(Scholarship.class)))
 				.thenAnswer(invocation -> invocation.getArgument(0));

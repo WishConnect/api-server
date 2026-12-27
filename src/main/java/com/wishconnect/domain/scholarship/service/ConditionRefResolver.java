@@ -71,7 +71,7 @@ public class ConditionRefResolver {
 			String label = raw.trim();
 			switch (type) {
 				case REGION_RESIDENCY -> addIfPresent(resolved, resolveRegion(label), label, type);
-				case SPECIFIC_QUALIFICATION -> addIfPresent(resolved, resolveFamilyType(label), label, type);
+				case SPECIFIC_QUALIFICATION -> resolved.addAll(resolveFamilyTypes(label));
 				case FINANCIAL_AID_TYPE -> addIfPresent(resolved, resolveInterest(label), label, type);
 				case MAJOR_FIELD -> addIfPresent(resolved, resolveMajorCategory(label), label, type);
 				case RESTRICTION -> addIfPresent(resolved, resolveEnrollmentStatus(label), label, type);
@@ -80,6 +80,12 @@ public class ConditionRefResolver {
 			}
 		}
 		return resolved;
+	}
+
+	/** 라벨이 하나도 빠짐없이 해석되는지. 하나라도 빠지면 참조 집합은 원문의 대상 전체가 아니다. */
+	public boolean resolvesAll(ConditionType type, List<String> labels) {
+		return labels != null && !labels.isEmpty()
+				&& labels.stream().noneMatch(label -> resolve(type, java.util.Collections.singletonList(label)).isEmpty());
 	}
 
 	private void addIfPresent(Set<ConditionRef> target, ConditionRef ref, String label, ConditionType type) {
@@ -103,9 +109,9 @@ public class ConditionRefResolver {
 	}
 
 	/** 가정형태·본인해당 라벨 → {@code family_type.id}. 같은 이름이 카테고리별로 있어 전부 담는다. */
-	private ConditionRef resolveFamilyType(String label) {
-		List<FamilyType> matches = familyTypeRepository.findAllByNameIn(List.of(label));
-		return matches.isEmpty() ? null : ConditionRef.ofId(matches.get(0).getId());
+	private List<ConditionRef> resolveFamilyTypes(String label) {
+		return familyTypeRepository.findAllByNameIn(List.of(label)).stream()
+				.map(FamilyType::getId).map(ConditionRef::ofId).toList();
 	}
 
 	private ConditionRef resolveInterest(String label) {
