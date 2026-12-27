@@ -18,13 +18,15 @@
 	/* ================================================================== 필드 분류 */
 
 	/** 저장할 때마다 시스템이 바꾸는 필드. 기본 화면에서는 "자동 변경 항목" 접기 안에 둔다. */
-	const SYSTEM_FIELDS = ['id', 'createdAt', 'updatedAt', 'verified', 'active', 'primarySource', 'timelineLocked'];
+	const SYSTEM_FIELDS = ['id', 'createdAt', 'updatedAt', 'verified', 'active', 'primarySource', 'timelineLocked',
+		'postingSchoolName', 'reviewHeld', 'holdReasons'];
 	/** 한쪽 스냅샷에만 있을 수 있는 필드(2026-10 이후 추가). 양쪽에 다 있을 때만 비교한다. 없음 ≠ 빈 값. */
-	const LATER_FIELDS = ['timeline', 'periodLocked', 'timelineLocked'];
+	const LATER_FIELDS = ['timeline', 'periodLocked', 'timelineLocked', 'reviewHeld', 'holdReasons', 'targetSchool', 'eligibilityStatus',
+		'eligibilityLocked', 'postingSchoolName'];
 	const LIST_FIELDS = ['conditions', 'documents', 'timeline', 'images'];
 	const BIZ_DATES = ['applicationStartAt', 'applicationEndAt'];
 	const TIMESTAMPS = ['createdAt', 'updatedAt', 'deletedAt'];
-	const BOOLS = ['combined', 'periodLocked', 'timelineLocked', 'verified', 'active'];
+	const BOOLS = ['combined', 'periodLocked', 'timelineLocked', 'verified', 'active', 'eligibilityLocked', 'reviewHeld'];
 	const ENUMS = {scholarshipType: 'scholarshipType', recruitmentStatus: 'recruitment', noticeKind: 'noticeKind',
 		submissionChannel: 'channel', essayRequirement: 'requirement', interviewRequirement: 'requirement'};
 	const LONG_TEXT = ['summary', 'description', 'submissionEvidence', 'essayEvidence', 'interviewEvidence'];
@@ -76,6 +78,14 @@
 		if (key === 'selectionCount') return Number(value).toLocaleString('ko-KR') + '명';
 		if (key === 'fileSize') return fmt.bytes(Number(value));
 		if (ENUMS[key]) return label(ENUMS[key], value);
+		if (key === 'targetSchool') {
+			const names = (value.schools || []).map(s => s.name).join(', ');
+			return label('targetSchoolScope', value.scope) + (names ? ': ' + names : '') + (value.evidence ? ' · 근거 "' + value.evidence + '"' : '');
+		}
+		if (key === 'eligibilityStatus') {
+			return label('eligibilityStatus', value.dataStatus) + (value.noRestrictionsEvidence ? ' · 근거 "' + value.noRestrictionsEvidence + '"' : '');
+		}
+		if (key === 'holdReasons') return value.map(code => L.holdReason[code] || label('anomaly', code)).join(', ');
 		if (typeof value === 'object') return JSON.stringify(value);
 		return String(value);
 	}
@@ -84,11 +94,40 @@
 
 	const rangeText = (min, max) => min == null && max == null ? '' : min != null && max != null && min !== max ? min + '~' + max : String(min != null ? min : max);
 
+	/**
+	 * 단위와 비교 기준을 사람이 읽는 말로. 저장 규약(평점 100배, 학년은 학기로 환산)을 푼다.
+	 * 예: "평점 3.5 이상 / 4.5 만점, 직전 학기". 단위를 모르면 빈 문자열.
+	 */
+	function criterionText(c) {
+		const k = c.criterion;
+		if (!k || !k.status) return '';
+		if (k.status === 'UNSUPPORTED') return '자동 판정 불가';
+		const parts = [];
+		if (k.metric && c.valueInt != null) {
+			const show = v => k.metric === 'GPA' ? String(v / 100) : String(v);
+			const unit = {EARNED_CREDITS: '학점', GRADE_YEAR: '학기', SEMESTER: '학기', INCOME_BRACKET: '구간'}[k.metric] || '';
+			const name = k.metric === 'GRADE_YEAR' ? '학년(학기 환산)' : label('metric', k.metric);
+			parts.push(name + ' ' + show(c.valueInt) + (c.valueIntMax != null ? '~' + show(c.valueIntMax) : '') + unit +
+				(c.operator === 'GTE' || c.operator === 'LTE' ? ' ' + label('operator', c.operator) : '') + (k.gpaScale != null ? ' / ' + Number(k.gpaScale) + ' 만점' : ''));
+		}
+		if (k.academicPeriod) parts.push(label('academicPeriod', k.academicPeriod));
+		if (k.residenceSubject) parts.push(label('residenceSubject', k.residenceSubject));
+		if (k.residenceBasis) parts.push(label('residenceBasis', k.residenceBasis));
+		if (k.residenceMinMonths != null) parts.push(k.residenceMinMonths + '개월 이상 거주');
+		if (k.residenceSince) parts.push(fmt.bizDay(k.residenceSince) + '부터 거주');
+		return parts.join(', ') || '자동 판정 가능';
+	}
+
+	/** 비교용 단위. 단위 기록이 없던 옛 조건은 null. */
+	const criterionKey = k => k ? [k.status ?? null, k.metric ?? null, k.academicPeriod ?? null, k.gpaScale == null ? null : Number(k.gpaScale),
+		k.residenceSubject ?? null, k.residenceBasis ?? null, k.residenceMinMonths ?? null, k.residenceSince ?? null] : null;
+
 	/** 조건 한 줄. 예: "성적 · 필수 자격 · 이상 · 직전 학기 평균 3.5 이상 (3.5)" */
 	function conditionSentence(c) {
 		const range = rangeText(c.valueInt, c.valueIntMax);
 		return [label('conditionType', c.conditionType, '유형 없음'), label('necessity', c.necessity, '필수 여부 없음'),
-			label('operator', c.operator, '비교 방식 없음'), (c.valueString || '(조건 문장 없음)') + (range ? ' (' + range + ')' : '')].join(' · ');
+			label('operator', c.operator, '비교 방식 없음'), (c.valueString || '(조건 문장 없음)') + (range ? ' (' + range + ')' : '')]
+			.concat(criterionText(c) || []).join(' · ');
 	}
 	const documentSentence = d => (d.name || '(서류명 없음)') + (d.essay ? ' · 자기소개서' : '') + (d.downloadUrl ? ' · 양식 링크 있음' : '');
 	function timelineDate(t) {
@@ -110,7 +149,7 @@
 	const LIST_RULES = {
 		conditions: {
 			key: c => JSON.stringify([c.conditionType, c.necessity, c.operator, c.valueInt ?? null, c.valueIntMax ?? null,
-				c.valueString || null, Boolean(c.autoExtracted), sortedRefs(c.refs)]),
+				c.valueString || null, Boolean(c.autoExtracted), sortedRefs(c.refs), criterionKey(c.criterion)]),
 			pair: c => c.conditionType, sentence: conditionSentence
 		},
 		documents: {
@@ -197,7 +236,13 @@
 		});
 		LIST_FIELDS.forEach(key => {
 			if (!(key in before.lists) || !(key in after.lists)) return;
-			const diff = listDiff(key, before.lists[key], after.lists[key]);
+			let [oldRows, newRows] = [before.lists[key], after.lists[key]];
+			// 단위 기록이 없던 옛 기록과는 단위를 빼고 비교한다. 없음 ≠ 미확인.
+			if (key === 'conditions' && oldRows.concat(newRows).some(row => !row.criterion)) {
+				const strip = row => Object.assign({}, row, {criterion: null});
+				[oldRows, newRows] = [oldRows.map(strip), newRows.map(strip)];
+			}
+			const diff = listDiff(key, oldRows, newRows);
 			if (!diff.total && !diff.orderOnly) return;
 			changes.push({key, label: fieldLabel(key), type: 'list', diff, beforeCount: before.lists[key].length, afterCount: after.lists[key].length});
 		});
@@ -255,6 +300,7 @@
 	const SECTIONS = [
 		['기본 정보', ['title', 'provider', 'scholarshipType', 'recruitmentStatus', 'noticeKind', 'combined', 'contact', 'homepageUrl', 'detailUrl']],
 		['모집기간', ['applicationStartAt', 'applicationEndAt', 'periodLocked']],
+		['대상 학교·자격 검수', ['targetSchool', 'eligibilityStatus', 'eligibilityLocked', 'postingSchoolName']],
 		['금액·인원', ['amount', 'selectionCount']],
 		['요약·설명', ['summary', 'description']],
 		['제출·자기소개서·면접', ['submissionChannel', 'submissionMethod', 'submissionEvidence', 'essayRequirement', 'essayEvidence',
@@ -426,7 +472,7 @@
 
 	WC.audit = {
 		// 순수 함수(테스트 대상)
-		normalizeSnapshot, formatValue, diffSnapshots, listDiff, wordDiff, conditionSentence, documentSentence, timelineSentence,
+		normalizeSnapshot, formatValue, diffSnapshots, listDiff, wordDiff, conditionSentence, criterionText, documentSentence, timelineSentence,
 		actionView, parseMergeDetail, snapshotSections, SYSTEM_FIELDS,
 		// 화면
 		diffBodyHtml, createBodyHtml, deleteBodyHtml, mergeBodyHtml, detailKind, scholarshipName
