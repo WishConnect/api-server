@@ -62,6 +62,9 @@ class ScholarshipAdminOverviewServiceTest {
 	@Mock
 	private ScholarshipReviewHoldService reviewHoldService;
 
+	@Mock
+	private TargetSchoolSuggester targetSchoolSuggester;
+
 	@InjectMocks
 	private ScholarshipAdminOverviewService service;
 

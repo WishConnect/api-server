@@ -319,7 +319,7 @@
 			(safeUrl(r.sourceUrl) ? '<p style="margin-bottom:var(--sp-1)">' + link(r.sourceUrl, '원문 사이트') + '</p>' : '') +
 			'<div class="raw">' + esc(r.rawHtml || (r.rawJson ? JSON.stringify(r.rawJson, null, 2) : '원문 없음')) + '</div></details>').join('')
 			: '<p class="text-muted text-sm">수기 등록이라 원문이 없습니다.</p>') + '</div>';
-		return head + deletedNotice + heldNotice + checkNotice + info + WC.eligibility.detailHtml(s) + scheduleHtml + text + imageHtml + conditionHtml + documentHtml + rawHtml;
+		return head + deletedNotice + heldNotice + checkNotice + info + WC.eligibility.detailHtml(s, data.targetSchoolSuggestion) + scheduleHtml + text + imageHtml + conditionHtml + documentHtml + rawHtml;
 	}
 
 	function bindScholarshipActions(root, data) {
@@ -950,7 +950,7 @@
 		(detail ? detail.documents || [] : []).forEach(d => documentList.appendChild(documentRow(d)));
 		body.querySelector('[data-add="condition"]').onclick = () => conditionList.appendChild(conditionRow());
 		body.querySelector('[data-add="document"]').onclick = () => documentList.appendChild(documentRow());
-		WC.eligibility.mount(body.querySelector('[data-eligibility-slot]'), detail ? values : {});
+		WC.eligibility.mount(body.querySelector('[data-eligibility-slot]'), detail ? values : {}, detail && detail.targetSchoolSuggestion);
 		if (mode === 'edit') mountSchedule(body, {mode, detail});
 		body.addEventListener('submit', event => event.preventDefault());
 		return body;

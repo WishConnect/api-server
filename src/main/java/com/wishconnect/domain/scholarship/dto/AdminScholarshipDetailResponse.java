@@ -20,7 +20,9 @@ public record AdminScholarshipDetailResponse(
 		List<TimelineData> timeline,
 		List<ImageData> images,
 		/** 모집 상태·기간 모순 점검. 통합 수정 화면이 저장 전 경고에 쓴다(서버는 상태를 바꾸지 않는다). */
-		RecruitmentStatusCheck statusCheck
+		RecruitmentStatusCheck statusCheck,
+		@Schema(description = "교내 공고의 대상 학교 제안. 저장된 값이 아니며 관리자가 저장해야 적용된다. 제안이 없으면 null")
+		TargetSchoolSuggestion targetSchoolSuggestion
 ) {
 	public record ScholarshipData(
 			Long id, String title, String provider, String summary, String description,
@@ -49,6 +51,9 @@ public record AdminScholarshipDetailResponse(
 					.map(school -> new SchoolData(school.getId(), school.getName()))
 					.sorted(Comparator.comparing(SchoolData::id)).toList(), value.getTargetSchoolEvidence());
 		}
+	}
+	/** @param evidence 관리자가 제안을 받아들일 때 근거 문장 칸에 넣을 문구 */
+	public record TargetSchoolSuggestion(SchoolData school, String evidence) {
 	}
 	public record EligibilityStatusData(DataStatus dataStatus, String noRestrictionsEvidence) {
 	}
