@@ -748,6 +748,7 @@ public class ScholarshipAdminController {
 					변환합니다. imageSourceUrl이 있으면 DB 트랜잭션 종료 후 이미지를 S3에 저장하고 image 테이블에
 					연결합니다. 이미지 저장 실패는 장학금 등록을 취소하지 않고 imageSaved=false로 알립니다.
 					timeline 을 보내면 선발 일정도 함께 저장합니다(규칙은 통합 수기 수정과 같음). periodLocked 는 무시합니다.
+					대상 학교(eligibility)를 지정하지 않으면 검수 대기로 등록돼 사용자에게 보이지 않습니다.
 					(ADMIN 전용)
 					""")
 	@PostMapping("/manual/full")
@@ -789,6 +790,12 @@ public class ScholarshipAdminController {
 					모집기간 수기 고정(periodLocked): 생략하면 모집 시작·마감이 현재 값과 달라질 때(분 단위 비교) 자동으로
 					true 가 됩니다. 명시하면 그 값을 우선합니다 — false 는 "자동 수집 값으로 되돌리기"로, 다음 공공데이터
 					동기화·대학 공지 재파싱부터 수집한 기간으로 다시 덮입니다. 고정된 동안 두 경로는 기간만 건너뜁니다.
+
+					대상 학교·검수(eligibility): 생략하면 저장된 대상 학교를 유지합니다. 대상 학교나 조건이 바뀌면 자격 정보가
+					잠기고, reviewCompleted 없이 바뀌면 검수 상태가 "확인 필요"로 내려갑니다. reviewCompleted=true 는 확정 요건을
+					채울 때만 성공하고, 부족하면 ELIGIBILITY_REVIEW_BLOCKED 와 이유 목록(data.reasons)을 돌려줍니다.
+					locked=false 는 "자동 수집 값으로 되돌리기"입니다. 조건의 criterion(단위·기준)을 생략하면 내용이 같은
+					기존 조건의 값을 이어받고, 없으면 단위 미확인으로 둡니다.
 
 					모집 상태는 보낸 값 그대로 저장하며 날짜로 다시 계산하지 않습니다. recruitmentStatus 를 비우면 기존
 					상태를 유지합니다. 응답 statusCheck 에 마감일과의 모순(마감 지났는데 OPEN 등)이 담기니 화면에서

@@ -1,8 +1,12 @@
 package com.wishconnect.domain.scholarship.dto;
 
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
+import com.wishconnect.domain.scholarship.entity.Scholarship;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -30,7 +34,23 @@ public record AdminScholarshipDetailResponse(
             @Schema(description = "모집기간 수기 고정. true 면 동기화·재파싱이 기간을 덮지 않는다") boolean periodLocked,
             @Schema(description = "선발 일정 수기 보호. 빈 목록으로 저장한 경우도 자동 보완하지 않는다") boolean timelineLocked,
 			@Schema(description = "검수 대기(보류) 중이라 사용자에게 안 보이는지") boolean reviewHeld,
-			@Schema(description = "보류 사유 코드. 공개된 건은 빈 목록") List<String> holdReasons) {
+			@Schema(description = "보류 사유 코드. 공개된 건은 빈 목록") List<String> holdReasons,
+			@Schema(description = "지원 대상 학교 범위·학교·근거 문장") TargetSchoolData targetSchool,
+			@Schema(description = "자격 데이터 검수 상태") EligibilityStatusData eligibilityStatus,
+			@Schema(description = "자격 정보 잠금. true 면 동기화·재파싱이 대상 학교와 조건을 덮지 않는다") boolean eligibilityLocked,
+			@Schema(description = "공고를 올린 대학. 자격 판정에 쓰지 않는다") String postingSchoolName) {
+	}
+	public record SchoolData(Long id, String name) {
+	}
+	/** 학교는 ID 순서로 담는다. 저장 순서가 달라도 감사 비교에서 바뀐 것으로 보이지 않게 한다. */
+	public record TargetSchoolData(TargetSchoolScope scope, List<SchoolData> schools, String evidence) {
+		public static TargetSchoolData of(Scholarship value) {
+			return new TargetSchoolData(value.getTargetSchoolScope(), value.getTargetSchools().stream()
+					.map(school -> new SchoolData(school.getId(), school.getName()))
+					.sorted(Comparator.comparing(SchoolData::id)).toList(), value.getTargetSchoolEvidence());
+		}
+	}
+	public record EligibilityStatusData(DataStatus dataStatus, String noRestrictionsEvidence) {
 	}
 	public record RawData(Long id, String source, String sourceId, String sourceUrl,
 			Map<String, Object> rawJson, String rawHtml, String parseStatus, String parseError,
@@ -38,7 +58,8 @@ public record AdminScholarshipDetailResponse(
 	}
 	public record ConditionData(Long id, String conditionType, String operator, String necessity,
 			Integer valueInt, Integer valueIntMax, String valueString, boolean autoExtracted,
-			List<RefData> refs) {
+			List<RefData> refs,
+			@Schema(description = "단위와 비교 기준. 이 항목이 생기기 전 감사 기록에서만 null") ConditionCriterionData criterion) {
 	}
 	public record RefData(Long refId, String refCode) {
 	}

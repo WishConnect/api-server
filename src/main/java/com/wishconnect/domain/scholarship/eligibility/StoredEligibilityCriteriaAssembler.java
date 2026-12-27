@@ -139,6 +139,11 @@ public class StoredEligibilityCriteriaAssembler implements EligibilityCriteriaAs
 				? ConditionNecessity.PREFERRED : row.getNecessity();
 	}
 
+	/** 저장한 값만으로 자동 판정할 수 있는 조건인지. 관리자가 "자동 판정 가능"으로 저장할 때 검사한다. */
+	public static boolean canJudge(ScholarshipCondition row) {
+		return criterionOf(row) != UNSUPPORTED;
+	}
+
 	private static Criterion criterionOf(ScholarshipCondition row) {
 		Criterion criterion = switch (row.getConditionType()) {
 			case INCOME_CRITERIA, ACADEMIC_CRITERIA, GRADE_LEVEL -> numeric(row);
