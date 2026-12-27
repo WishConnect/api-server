@@ -11,17 +11,24 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinTable;
+import jakarta.persistence.ManyToMany;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.LocalTime;
 import java.util.UUID;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import com.wishconnect.domain.scholarship.dto.ScholarshipAdminSnapshot;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.BatchSize;
 
 /*
 서비스에서 실제 조회/추천에 사용할 정제된 장학금 엔티티입니다.
@@ -278,6 +285,43 @@ public class Scholarship extends BaseEntity {
 
     public void lockTimeline() { this.timelineLocked = true; }
 
+	/**
+	 * 공고가 올라온 대학. 수집 출처({@code UNIV_*})로 안다. <b>자격 판정에는 쓰지 않는다</b> —
+	 * 외부 재단 공고도 대학 게시판에 올라오므로 지원 대상 학교와 다를 수 있다.
+	 */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "posting_school_id")
+	private School postingSchool;
+
+	/** 지원 대상 대학의 범위. {@link #school} 이나 {@link #postingSchool} 로 추정하지 않는다. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "target_school_scope", nullable = false, length = 20)
+	private TargetSchoolScope targetSchoolScope = TargetSchoolScope.UNKNOWN;
+
+	/** 지원 대상 학교. 범위가 {@code SPECIFIC} 일 때만 값이 있다. */
+	@ManyToMany(fetch = FetchType.LAZY)
+	@JoinTable(name = "scholarship_target_school",
+			joinColumns = @JoinColumn(name = "scholarship_id"),
+			inverseJoinColumns = @JoinColumn(name = "school_id"))
+	@BatchSize(size = 200)
+	private Set<School> targetSchools = new LinkedHashSet<>();
+
+	/** 대상 학교 범위의 근거가 된 원문 문장. */
+	@Column(name = "target_school_evidence", columnDefinition = "TEXT")
+	private String targetSchoolEvidence;
+
+	/** 자격 데이터를 원문으로 확인했는지. 뜻은 docs/scholarship-eligibility-v1.md 를 따른다. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "eligibility_data_status", nullable = false, length = 20)
+	private DataStatus eligibilityDataStatus = DataStatus.UNVERIFIED;
+
+	/** {@code NO_RESTRICTIONS} 의 근거가 된 원문 문장. */
+	@Column(name = "no_restrictions_evidence", columnDefinition = "TEXT")
+	private String noRestrictionsEvidence;
+
+	/** 관리자가 자격 정보를 확정했는지. true 면 재파싱·동기화·보완이 대상 학교와 조건을 바꾸지 않는다. */
+	@Column(name = "eligibility_locked", nullable = false)
+	private boolean eligibilityLocked;
 
 	@Builder
 	private Scholarship(
@@ -386,6 +430,41 @@ public class Scholarship extends BaseEntity {
 	 */
 	public void assignSchool(School school) {
 		this.school = school;
+	}
+
+	/** 공고가 올라온 대학을 남긴다. 해석하지 못했으면 기존 값을 지우지 않는다. */
+	public void assignPostingSchool(School postingSchool) {
+		if (postingSchool != null) {
+			this.postingSchool = postingSchool;
+		}
+	}
+
+	/** 대상 학교를 바꾼다. 범위가 {@code SPECIFIC} 이 아니면 학교 목록을 비운다. */
+	public void changeTargetSchools(TargetSchoolScope scope, Collection<School> schools, String evidence) {
+		if (scope == TargetSchoolScope.SPECIFIC && schools.isEmpty()) {
+			throw new IllegalArgumentException("특정 학교 대상이면 학교가 하나 이상 있어야 합니다.");
+		}
+		this.targetSchoolScope = scope;
+		this.targetSchools.clear();
+		if (scope == TargetSchoolScope.SPECIFIC) {
+			this.targetSchools.addAll(schools);
+		}
+		this.targetSchoolEvidence = scope == TargetSchoolScope.UNKNOWN ? null : evidence;
+	}
+
+	/** 자격 데이터 상태를 바꾼다. 제한 없음의 근거는 {@code NO_RESTRICTIONS} 일 때만 남긴다. */
+	public void changeEligibilityDataStatus(DataStatus status, String noRestrictionsEvidence) {
+		if (status == DataStatus.NO_RESTRICTIONS
+				&& (noRestrictionsEvidence == null || noRestrictionsEvidence.isBlank())) {
+			throw new IllegalArgumentException("제한 없음에는 원문 근거가 필요합니다.");
+		}
+		this.eligibilityDataStatus = status;
+		this.noRestrictionsEvidence = status == DataStatus.NO_RESTRICTIONS ? noRestrictionsEvidence : null;
+	}
+
+	/** 자격 정보 잠금을 켜거나 끈다. 끄면 다음 재파싱·동기화부터 다시 수집 값으로 덮인다. */
+	public void changeEligibilityLocked(boolean eligibilityLocked) {
+		this.eligibilityLocked = eligibilityLocked;
 	}
 
 	/** 자동 보완 결과 반영. 상세 URL 을 못 찾았어도 시도 시각은 남겨 재시도 주기를 지킨다. */

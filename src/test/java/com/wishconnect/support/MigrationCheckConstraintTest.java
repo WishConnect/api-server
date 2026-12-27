@@ -2,6 +2,9 @@ package com.wishconnect.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria;
+import com.wishconnect.domain.scholarship.entity.CriterionStatus;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.entity.TimelineDateType;
 import com.wishconnect.domain.scholarship.entity.TimelineOrigin;
 import com.wishconnect.domain.scholarship.entity.TimelineStageCode;
@@ -16,8 +19,12 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * 마이그레이션 SQL 의 CHECK 값 목록이 엔티티 enum 과 정확히 같은지.
@@ -102,5 +109,24 @@ class MigrationCheckConstraintTest {
 	void timelineOrigin() throws IOException {
 		assertThat(checkValues(TIMELINE_MIGRATION, "scholarship_timeline_origin_check"))
 				.containsExactlyInAnyOrderElementsOf(enumNames(TimelineOrigin.class));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("eligibilityChecks")
+	@DisplayName("대상 학교·조건 단위 CHECK = enum")
+	void eligibilityColumns(String constraint, Class<? extends Enum<?>> type) throws IOException {
+		assertThat(checkValues("V20261227_01__scholarship_target_school.sql", constraint))
+				.containsExactlyInAnyOrderElementsOf(enumNames(type));
+	}
+
+	static Stream<Arguments> eligibilityChecks() {
+		return Stream.of(
+				Arguments.of("scholarship_target_school_scope_check", TargetSchoolScope.class),
+				Arguments.of("scholarship_eligibility_data_status_check", EligibilityCriteria.DataStatus.class),
+				Arguments.of("scholarship_condition_criterion_status_check", CriterionStatus.class),
+				Arguments.of("scholarship_condition_metric_check", EligibilityCriteria.Metric.class),
+				Arguments.of("scholarship_condition_academic_period_check", EligibilityCriteria.AcademicPeriod.class),
+				Arguments.of("scholarship_condition_residence_subject_check", EligibilityCriteria.ResidenceSubject.class),
+				Arguments.of("scholarship_condition_residence_basis_check", EligibilityCriteria.ResidenceBasis.class));
 	}
 }
