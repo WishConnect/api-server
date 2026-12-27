@@ -183,6 +183,11 @@ public enum ErrorCode {
 	SCHOLARSHIP_ALREADY_DELETED(HttpStatus.CONFLICT, "이미 내린 장학금입니다."),
 	TARGET_SCHOOL_REQUIRED_TO_PUBLISH(HttpStatus.CONFLICT,
 			"대상 학교를 확인하지 않아 공개할 수 없습니다. 통합 수정에서 대상 학교를 먼저 지정해주세요."),
+	/** 실패 응답 data 에 막은 이유 목록(EligibilityReviewBlockedResponse)이 실린다. */
+	ELIGIBILITY_REVIEW_BLOCKED(HttpStatus.BAD_REQUEST, "확정 요건을 채우지 못해 검수를 완료할 수 없습니다."),
+	TARGET_SCHOOL_INVALID(HttpStatus.BAD_REQUEST, "대상 학교를 학교 목록에서 하나 이상 골라주세요."),
+	/** 실패 응답 data 에 행 번호·필드·고칠 내용(ConditionFieldErrorResponse)이 실린다. */
+	CONDITION_CRITERION_INVALID(HttpStatus.BAD_REQUEST, "지원 조건의 단위나 비교 기준이 올바르지 않습니다."),
 	SCHOLARSHIP_NOT_DELETED(HttpStatus.CONFLICT, "내려진 장학금이 아닙니다."),
 	SCHOLARSHIP_MERGED_CANNOT_RESTORE(HttpStatus.CONFLICT,
 			"병합으로 내린 장학금은 복원할 수 없습니다. 사용자 데이터는 남긴 쪽 장학금으로 옮겨졌습니다."),

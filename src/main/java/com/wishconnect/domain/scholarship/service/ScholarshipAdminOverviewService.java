@@ -8,6 +8,7 @@ import com.wishconnect.domain.scholarship.dto.AdminIntakeRowResponse;
 import com.wishconnect.domain.scholarship.dto.AdminOverviewResponse;
 import com.wishconnect.domain.scholarship.dto.AdminRawDetailResponse;
 import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse;
+import com.wishconnect.domain.scholarship.dto.ConditionCriterionData;
 import com.wishconnect.domain.scholarship.dto.RecruitmentStatusCheck;
 import com.wishconnect.domain.scholarship.dto.AdminRawFailureResponse;
 import com.wishconnect.domain.scholarship.dto.AdminScholarshipAnomalyResponse;
@@ -196,7 +197,7 @@ public class ScholarshipAdminOverviewService {
 						value.getNecessity().name(), value.getValueInt(), value.getValueIntMax(),
 						value.getValueString(), value.isAutoExtracted(), value.getRefs().stream()
 								.map(ref -> new AdminScholarshipDetailResponse.RefData(ref.getRefId(), ref.getRefCode()))
-								.toList()))
+								.toList(), ConditionCriterionData.of(value)))
 				.toList();
 		List<AdminScholarshipDetailResponse.DocumentData> documents = scholarshipDocumentRepository
 				.findAllByScholarshipIdOrderByDisplayOrderAsc(scholarshipId).stream()
@@ -400,7 +401,12 @@ public class ScholarshipAdminOverviewService {
 				name(value.getEssayRequirement()), value.getEssayEvidence(), name(value.getInterviewRequirement()),
 				value.getInterviewEvidence(), value.getCreatedAt(), value.getUpdatedAt(), value.getDeletedAt(),
                 value.isPeriodLocked(), value.isTimelineLocked(),
-				value.isReviewHeld(), reviewHoldService.holdReasons(value));
+				value.isReviewHeld(), reviewHoldService.holdReasons(value),
+				AdminScholarshipDetailResponse.TargetSchoolData.of(value),
+				new AdminScholarshipDetailResponse.EligibilityStatusData(
+						value.getEligibilityDataStatus(), value.getNoRestrictionsEvidence()),
+				value.isEligibilityLocked(),
+				value.getPostingSchool() == null ? null : value.getPostingSchool().getName());
 	}
 
 	private String name(Enum<?> value) {

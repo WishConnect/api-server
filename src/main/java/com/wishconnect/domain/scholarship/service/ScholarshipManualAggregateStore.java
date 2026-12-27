@@ -15,6 +15,7 @@ import com.wishconnect.domain.scholarship.entity.ScholarshipCondition;
 import com.wishconnect.domain.scholarship.entity.ScholarshipDocument;
 import com.wishconnect.domain.scholarship.entity.ScholarshipTimeline;
 import com.wishconnect.domain.scholarship.entity.ScholarshipType;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.entity.TimelineDateType;
 import com.wishconnect.domain.scholarship.entity.TimelineOrigin;
 import com.wishconnect.domain.scholarship.entity.TimelineStageCode;
@@ -27,6 +28,8 @@ import com.wishconnect.global.exception.CustomException;
 import com.wishconnect.global.exception.ErrorCode;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -45,6 +48,7 @@ public class ScholarshipManualAggregateStore {
 	private final ScholarshipDocumentRepository scholarshipDocumentRepository;
 	private final ScholarshipTimelineRepository scholarshipTimelineRepository;
 	private final ConditionRefResolver conditionRefResolver;
+	private final ScholarshipEligibilityEditor eligibilityEditor;
 	private final ObjectMapper objectMapper;
 
 	@Transactional
@@ -65,7 +69,11 @@ public class ScholarshipManualAggregateStore {
 				.parseStatus(ParseStatus.PARSED)
 				.build());
 
-		int refCount = saveConditions(scholarship, safe(request.conditions()));
+		int refCount = saveEligibility(scholarship, request,
+				eligibilityEditor.before(scholarship, List.of()));
+		if (scholarship.getTargetSchoolScope() == TargetSchoolScope.UNKNOWN) {
+			scholarship.holdForReview();
+		}
 		int documentCount = saveDocuments(scholarship, safe(request.documents()));
 		saveTimeline(scholarship, safe(timeline));
         if (timeline != null) scholarship.lockTimeline();
@@ -84,7 +92,11 @@ public class ScholarshipManualAggregateStore {
 		}
 		Scholarship scholarship = createScholarship(request, "MANUAL_RAW:" + rawId);
 		raw.markParsed(scholarship);
-		int refCount = saveConditions(scholarship, safe(request.conditions()));
+		int refCount = saveEligibility(scholarship, request,
+				eligibilityEditor.before(scholarship, List.of()));
+		if (scholarship.getTargetSchoolScope() == TargetSchoolScope.UNKNOWN) {
+			scholarship.holdForReview();
+		}
 		int documentCount = saveDocuments(scholarship, safe(request.documents()));
 		saveTimeline(scholarship, safe(timeline));
         if (timeline != null) scholarship.lockTimeline();
@@ -121,11 +133,13 @@ public class ScholarshipManualAggregateStore {
 			scholarship.changePeriodLocked(true);
 		}
 
+		ScholarshipEligibilityEditor.Before before = eligibilityEditor.before(scholarship,
+				scholarshipConditionRepository.findAllByScholarshipId(scholarshipId));
 		scholarshipConditionRepository.deleteByScholarship(scholarship);
 		scholarshipDocumentRepository.deleteByScholarship(scholarship);
 		scholarshipConditionRepository.flush();
 		scholarshipDocumentRepository.flush();
-		int refCount = saveConditions(scholarship, safe(request.conditions()));
+		int refCount = saveEligibility(scholarship, request, before);
 		int documentCount = saveDocuments(scholarship, safe(request.documents()));
 		if (timeline != null) {
             scholarship.lockTimeline();
@@ -252,10 +266,19 @@ public class ScholarshipManualAggregateStore {
 				? 0 : request.conditions().size(), refCount, documentCount, scholarship.getTitle());
 	}
 
-	private int saveConditions(Scholarship scholarship,
-			List<ScholarshipManualFullRequest.Condition> requests) {
-		int refCount = 0;
-		for (ScholarshipManualFullRequest.Condition request : requests) {
+	/** 조건을 저장하고 대상 학교·잠금·검수 상태를 정한다. */
+	private int saveEligibility(Scholarship scholarship, ScholarshipManualFullRequest request,
+			ScholarshipEligibilityEditor.Before before) {
+		List<ScholarshipCondition> saved = saveConditions(scholarship, safe(request.conditions()), before);
+		eligibilityEditor.apply(scholarship, request.eligibility(), before, saved);
+		return saved.stream().mapToInt(condition -> condition.getRefs().size()).sum();
+	}
+
+	private List<ScholarshipCondition> saveConditions(Scholarship scholarship,
+			List<ScholarshipManualFullRequest.Condition> requests, ScholarshipEligibilityEditor.Before before) {
+		List<ScholarshipCondition> saved = new ArrayList<>();
+		for (int i = 0; i < requests.size(); i++) {
+			ScholarshipManualFullRequest.Condition request = requests.get(i);
 			ScholarshipCondition condition = ScholarshipCondition.builder()
 					.scholarship(scholarship)
 					.conditionType(request.conditionType())
@@ -267,9 +290,8 @@ public class ScholarshipManualAggregateStore {
 					// 사람이 검수해 넣은 구조화 값이므로 LLM 재추출 대상에서 제외한다.
 					.autoExtracted(true)
 					.build();
-			Set<ConditionRef> refs = conditionRefResolver.resolve(
-					request.conditionType(), safe(request.refLabels()));
-			refs = new java.util.LinkedHashSet<>(refs);
+			List<String> labels = safe(request.refLabels());
+			Set<ConditionRef> refs = new LinkedHashSet<>(conditionRefResolver.resolve(request.conditionType(), labels));
 			for (Long refId : safe(request.refIds())) {
 				if (refId != null) refs.add(ConditionRef.ofId(refId));
 			}
@@ -277,10 +299,12 @@ public class ScholarshipManualAggregateStore {
 				if (refCode != null && !refCode.isBlank()) refs.add(ConditionRef.ofCode(refCode.trim()));
 			}
 			condition.applyRefs(refs);
-			refCount += refs.size();
+			eligibilityEditor.applyCriterion(condition, request.criterion(), before, i,
+					labels.isEmpty() || conditionRefResolver.resolvesAll(request.conditionType(), labels));
 			scholarshipConditionRepository.save(condition);
+			saved.add(condition);
 		}
-		return refCount;
+		return saved;
 	}
 
 	private int saveDocuments(Scholarship scholarship,
