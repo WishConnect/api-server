@@ -6,6 +6,9 @@ import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse.Conditio
 import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse.RequiredDocument;
 import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse.ScheduleStep;
 import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse.Summary;
+import com.wishconnect.domain.scholarship.eligibility.ConditionDescriber;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityAssessment;
+import com.wishconnect.domain.scholarship.eligibility.ScholarshipEligibilityService;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
@@ -17,11 +20,13 @@ import com.wishconnect.domain.scholarship.repository.ScholarshipTimelineReposito
 import com.wishconnect.domain.common.repository.ImageRepository;
 import com.wishconnect.domain.common.service.ImageStorageService;
 import com.wishconnect.domain.scholarship.repository.ScrapRepository;
+import com.wishconnect.domain.scholarship.util.MatchProfile;
 import com.wishconnect.global.exception.CustomException;
 import com.wishconnect.global.exception.ErrorCode;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +47,7 @@ public class ScholarshipDetailService {
 	private final ScholarshipDocumentRepository scholarshipDocumentRepository;
 	private final ScholarshipTimelineRepository scholarshipTimelineRepository;
 	private final ScrapRepository scrapRepository;
+	private final ScholarshipEligibilityService eligibilityService;
 	private final ScholarshipRecommendationService scholarshipRecommendationService;
 	private final ImageRepository imageRepository;
 	private final ImageStorageService imageStorageService;
@@ -76,6 +82,12 @@ public class ScholarshipDetailService {
 				scholarshipTimelineRepository.findAllByScholarshipIdOrderByDisplayOrderAsc(scholarshipId),
 				start, end, now);
 
+		// 비로그인·온보딩 미완료는 개인 판정을 하지 않는다. 상태는 null, 조건은 모두 판정 불가다.
+		Optional<MatchProfile> profile = eligibilityService.findPersonalProfile(userId);
+		EligibilityAssessment assessment = profile
+				.map(mine -> eligibilityService.assess(scholarship, conditions, mine))
+				.orElseGet(() -> eligibilityService.describe(scholarship, conditions));
+
 		return new ScholarshipDetailResponse(
 				scholarship.getId(),
 				scholarship.getTitle(),
@@ -96,10 +108,11 @@ public class ScholarshipDetailService {
 				buildSummary(scholarship, conditions),
 				schedule,
 				documents,
-				userId == null
-						? List.of()
-						: scholarshipRecommendationService.getMatchReasons(userId, scholarship, conditions),
-				buildConditionChecks(userId, conditions),
+				profile.map(mine -> scholarshipRecommendationService.getMatchReasons(scholarship, assessment, mine))
+						.orElse(List.of()),
+				assessment.status(),
+				assessment.decision().matchedRouteIds(),
+				buildConditionChecks(assessment, profile.orElse(null)),
 				scholarship.isCombined(),
 				new ScholarshipDetailResponse.Selection(
 						scholarship.getEssayRequirement() == null
@@ -119,14 +132,17 @@ public class ScholarshipDetailService {
 	 * 충족/불충족/판정 불가 세 값을 조건마다 붙여 보낸다 — 판정 불가를 불충족처럼 그리면
 	 * 자격이 있는데도 포기하게 된다.
 	 */
-	private List<ConditionCheck> buildConditionChecks(UUID userId, List<ScholarshipCondition> conditions) {
-		return scholarshipRecommendationService.judgeConditions(userId, conditions).stream()
-				.map(judgement -> new ConditionCheck(
-						judgement.conditionType().name(),
-						judgement.necessity() == null ? null : judgement.necessity().name(),
-						judgement.requirement(),
-						judgement.result().name(),
-						judgement.description()))
+	private List<ConditionCheck> buildConditionChecks(EligibilityAssessment assessment, MatchProfile profile) {
+		return assessment.judgedConditions().stream()
+				.map(judged -> new ConditionCheck(
+						judged.condition().type().name(),
+						judged.condition().necessity() == null ? null : judged.condition().necessity().name(),
+						judged.condition().evidence() == null ? null : judged.condition().evidence().quote(),
+						judged.judgement().result().name(),
+						ConditionDescriber.describe(judged, profile),
+						judged.judgement().unknownReason(),
+						judged.route() == null ? null : judged.route().routeId(),
+						judged.route() == null ? null : judged.route().heading()))
 				.toList();
 	}
 

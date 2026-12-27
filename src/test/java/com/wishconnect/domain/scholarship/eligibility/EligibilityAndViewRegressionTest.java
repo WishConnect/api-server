@@ -1,25 +1,45 @@
 package com.wishconnect.domain.scholarship.eligibility;
 
+import static com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status.ELIGIBLE;
+import static com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status.INELIGIBLE;
+import static com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status.NEEDS_VERIFICATION;
+import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.BUSAN;
+import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.HUFS;
+import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.KONKUK;
+import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.KYUNGHEE;
+import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.SEOUL;
 import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.condition;
 import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.gpa;
 import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.notice;
 import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.requiredGpa;
 import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.requiredIncome;
 import static com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.scholarship;
+import static com.wishconnect.domain.scholarship.eligibility.VerifiedCriteria.extracted;
+import static com.wishconnect.domain.scholarship.eligibility.VerifiedCriteria.route;
+import static com.wishconnect.domain.scholarship.entity.ConditionNecessity.PREFERRED;
+import static com.wishconnect.domain.scholarship.entity.ConditionNecessity.REQUIRED;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.wishconnect.domain.common.entity.School;
 import com.wishconnect.domain.scholarship.dto.CuratedScholarshipResponse;
 import com.wishconnect.domain.scholarship.dto.CuratedScholarshipResponse.ScholarshipCard;
 import com.wishconnect.domain.scholarship.dto.CuratedViewMode;
+import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse;
+import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse.ConditionCheck;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.AcademicPeriod;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Condition;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Membership;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.MembershipOperator;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Target;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.TargetType;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.UnknownReason;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.Notice;
-import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
-import com.wishconnect.domain.scholarship.entity.ConditionRef;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
-import com.wishconnect.domain.scholarship.service.ScholarshipRecommendationService.ConditionJudgement;
-import com.wishconnect.domain.scholarship.util.ConditionMatcher.Result;
 import com.wishconnect.domain.user.entity.UserProfile;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -30,163 +50,282 @@ import org.junit.jupiter.params.provider.EnumSource;
 /**
  * 이슈 #226 회귀 — 자격 판정과 화면.
  *
- * <p><b>지금의 잘못된 결과</b>를 단언한다. 고친 작업은 단언을 "고친 뒤 기대 결과"로 바꾼다.
- * 기대 결과의 ELIGIBLE·INELIGIBLE 은 원문 검증이 끝난 공고({@code EXTRACTED})를 전제로 한다.
- * 검증 전({@code UNVERIFIED}) 공고는 조건 판정과 무관하게 NEEDS_VERIFICATION 이다.
+ * <p>저장 행만 있는 공고는 원문을 검수하지 않은 {@code UNVERIFIED} 라 언제나 확인 필요다.
+ * ELIGIBLE·INELIGIBLE 은 {@link VerifiedCriteria} 로 검수가 끝난 상태를 만들어 확인한다.
+ * 모든 사례는 {@link #assertEverywhere} 로 목록·건수·홈·달력·상세·알림이 같은 상태인지 함께 본다.
  */
 class EligibilityAndViewRegressionTest {
 
 	@Nested
-	@DisplayName("확인하지 못한 자격을 지원 가능으로 처리한다")
-	class UnverifiedIsEligible {
+	@DisplayName("확인하지 못한 자격은 확인 필요다")
+	class Unverified {
 
 		@Test
-		@DisplayName("현재: 경희대 학생에게 학교가 빈 건국대 전용 공고가 추천된다")
+		@DisplayName("대상 학교가 빠진 건국대 공고는 경희대 학생에게 지원 가능이 아니다")
 		void otherSchoolNoticeWithoutSchool() {
 			Notice konkukOnly = notice(scholarship(1L, "건국대학교 재학생 장학금", "건국대학교 총동문회"));
 
-			// 고친 뒤 기대 결과: 대상 학교가 빠진 공고라 공개 단계에서 막힌다. 판정기에 들어오면 NEEDS_VERIFICATION.
-			// 관리자가 대상 학교를 건국대로 채운 뒤에는 INELIGIBLE. 어느 경우든 상단 추천과 건수에서 빠진다.
-			assertRecommendedAsEligible(
-					UserProfile.builder().school(EligibilityFixtures.KYUNGHEE).build(), konkukOnly);
+			assertEverywhere(RecommendationHarness.onboarded(student(KYUNGHEE), konkukOnly),
+					konkukOnly, NEEDS_VERIFICATION);
 		}
 
 		@Test
-		@DisplayName("현재: 조건이 0개인 공고가 지원 가능이다")
+		@DisplayName("조건이 0개인 공고는 원문에서 제한 없음을 확인했을 때만 지원 가능이다")
 		void noConditions() {
-			// 고친 뒤 기대 결과: NEEDS_VERIFICATION. 원문에서 "제한 없음" 근거를 확인한 NO_RESTRICTIONS 만 ELIGIBLE.
-			assertRecommendedAsEligible(UserProfile.builder().build(),
-					notice(scholarship(1L, "조건 없는 공고", "가상재단")));
+			Notice empty = notice(scholarship(1L, "조건 없는 공고", "가상재단"));
+
+			assertEverywhere(RecommendationHarness.onboarded(UserProfile.builder().build(), empty),
+					empty, NEEDS_VERIFICATION);
+			assertEverywhere(RecommendationHarness.onboarded(UserProfile.builder().build(), empty)
+					.verified(empty, VerifiedCriteria.noRestrictions()), empty, ELIGIBLE);
 		}
 
 		@Test
-		@DisplayName("현재: 필수 조건이 전부 UNKNOWN 인 공고가 지원 가능이다")
+		@DisplayName("원문을 검수한 공고라도 필수 조건을 확인할 수 없으면 확인 필요다")
 		void everyRequiredConditionUnknown() {
-			Scholarship target = scholarship(1L, "소득·추천 필요", "가상재단");
-			Notice unknownOnly = notice(target, requiredIncome(target),
-					condition(target, ConditionType.RECOMMENDATION_REQUIRED, ConditionNecessity.REQUIRED, "학교장 추천서"));
-			UserProfile profile = UserProfile.builder().build();
+			Notice unknownOnly = notice(scholarship(1L, "소득·추천 필요", "가상재단"));
 
-			assertThat(RecommendationHarness.onboarded(profile, unknownOnly).judge(unknownOnly))
-					.extracting(ConditionJudgement::result).containsOnly(Result.UNKNOWN);
-			// 고친 뒤 기대 결과: NEEDS_VERIFICATION. 탐색은 되지만 상단 추천과 지원 가능 건수에서 빠진다.
-			assertRecommendedAsEligible(profile, unknownOnly);
+			ScholarshipDetailResponse detail = assertEverywhere(
+					RecommendationHarness.onboarded(UserProfile.builder().build(), unknownOnly)
+							.verified(unknownOnly, extracted(VerifiedCriteria.incomeAtMost("income", 8),
+									VerifiedCriteria.manual("letter", ConditionType.RECOMMENDATION_REQUIRED))),
+					unknownOnly, NEEDS_VERIFICATION);
+
+			assertThat(detail.conditionChecks()).extracting(ConditionCheck::unknownReason)
+					.containsExactly(UnknownReason.MISSING_PROFILE, UnknownReason.UNSUPPORTED_CONDITION);
+		}
+
+		@Test
+		@DisplayName("여러 장학금이 섞인 공고는 전형 정보가 없으면 확인 필요이고 조건을 대조하지 않는다")
+		void combinedWithoutRoutes() {
+			Notice combined = notice(scholarship(1L, "통합 공고", "가상재단", true));
+
+			ScholarshipDetailResponse detail = assertEverywhere(
+					RecommendationHarness.onboarded(student(KYUNGHEE), combined)
+							.verified(combined, extracted(VerifiedCriteria.school("s", REQUIRED, KONKUK))),
+					combined, NEEDS_VERIFICATION);
+
+			assertThat(detail.conditionChecks()).extracting(ConditionCheck::result).containsOnly("UNKNOWN");
 		}
 	}
 
 	@Nested
-	@DisplayName("우대 조건 불일치가 공고를 숨긴다")
-	class PreferredMismatchHidesNotice {
+	@DisplayName("대상 학교")
+	class TargetSchool {
 
 		@Test
-		@DisplayName("현재: 필수 성적은 충족하고 학교 우대만 불일치해도 모든 목록에서 사라진다")
+		@DisplayName("건국대 전용 공고는 건국대 학생에게만 나오고 다른 학교 학생에게는 미충족 목록에도 없다")
+		void konkukOnly() {
+			Notice konkukOnly = notice(scholarship(1L, "건국대학교 재학생 장학금", "건국대학교 총동문회"));
+			EligibilityCriteria criteria = extracted(VerifiedCriteria.school("s", REQUIRED, KONKUK));
+
+			assertEverywhere(RecommendationHarness.onboarded(student(KONKUK), konkukOnly)
+					.verified(konkukOnly, criteria), konkukOnly, ELIGIBLE);
+
+			RecommendationHarness kyunghee = RecommendationHarness.onboarded(student(KYUNGHEE), konkukOnly)
+					.verified(konkukOnly, criteria);
+			assertEverywhere(kyunghee, konkukOnly, INELIGIBLE);
+			assertThat(kyunghee.curate().ineligibleScholarships()).isEmpty();
+		}
+
+		@Test
+		@DisplayName("공고를 낸 학교(school_id)가 다르다는 이유만으로 막지 않는다")
+		void postingSchoolIsNotTarget() {
+			Scholarship posted = scholarship(1L, "전국 대학생 장학금", "건국대학교");
+			posted.assignSchool(KONKUK);
+			Notice notice = notice(posted);
+
+			assertEverywhere(RecommendationHarness.onboarded(student(KYUNGHEE), notice)
+					.verified(notice, VerifiedCriteria.noRestrictions()), notice, ELIGIBLE);
+		}
+
+		@Test
+		@DisplayName("서울대 학생은 서울시립대 전용 공고를 충족하지 않는다")
+		void schoolNameSubstring() {
+			Notice notice = notice(scholarship(1L, "서울시립대 장학금", "가상재단"));
+			School cityUniversity = School.builder().id(5L).name("서울시립대학교").build();
+
+			assertEverywhere(RecommendationHarness.onboarded(student(EligibilityFixtures.SEOUL_NATIONAL), notice)
+					.verified(notice, extracted(VerifiedCriteria.school("s", REQUIRED, cityUniversity))),
+					notice, INELIGIBLE);
+		}
+	}
+
+	@Nested
+	@DisplayName("우대 조건만 맞지 않는 공고는 지원 가능이다")
+	class PreferredMismatch {
+
+		@Test
+		@DisplayName("학교 우대만 불일치")
 		void preferredSchool() {
-			Scholarship target = scholarship(1L, "건국대 우대 장학금", "가상재단");
-			assertHiddenEverywhere(notice(target, requiredGpa(target, "평점 3.0 이상"),
-					condition(target, ConditionType.UNIVERSITY_TYPE, ConditionNecessity.PREFERRED,
-							"건국대학교 재학생 우대")));
+			assertStillEligible(VerifiedCriteria.school("p", PREFERRED, KONKUK));
 		}
 
 		@Test
-		@DisplayName("현재: 필수 성적은 충족하고 지역 우대만 불일치해도 모든 목록에서 사라진다")
+		@DisplayName("지역 우대만 불일치")
 		void preferredRegion() {
-			Scholarship target = scholarship(1L, "서울 거주 우대 장학금", "가상재단");
-			assertHiddenEverywhere(notice(target, requiredGpa(target, "평점 3.0 이상"),
-					condition(target, ConditionType.REGION_RESIDENCY, ConditionNecessity.PREFERRED, "서울 거주자 우대",
-							ConditionOperator.EQ, null, null,
-							ConditionRef.ofId(EligibilityFixtures.SEOUL.getId()))));
+			assertStillEligible(VerifiedCriteria.residence("p", PREFERRED, SEOUL));
 		}
 
-		private void assertHiddenEverywhere(Notice notice) {
-			UserProfile profile = UserProfile.builder()
-					.school(EligibilityFixtures.KYUNGHEE)
-					.region(EligibilityFixtures.BUSAN)
-					.cumulativeGpa(gpa("3.80"))
-					.build();
-			RecommendationHarness harness = RecommendationHarness.onboarded(profile, notice);
+		private void assertStillEligible(Condition preferred) {
+			Notice notice = notice(scholarship(1L, "우대 장학금", "가상재단"));
+			UserProfile profile = UserProfile.builder().school(KYUNGHEE).region(BUSAN)
+					.semesterGpa(gpa("3.80")).build();
 
-			assertThat(harness.judge(notice)).extracting(ConditionJudgement::result)
-					.containsExactly(Result.MATCH, Result.MISMATCH);
-			// 고친 뒤 기대 결과: ELIGIBLE. 추천과 지원 가능 건수에 포함되고 우대 가점만 받지 않는다.
-			CuratedScholarshipResponse response = harness.curate();
-			assertThat(response.featured()).isEmpty();
-			assertThat(response.featuredCount()).isZero();
-			assertThat(response.otherScholarships()).isEmpty();
-			assertThat(response.ineligibleScholarships()).isEmpty();
+			ScholarshipDetailResponse detail = assertEverywhere(RecommendationHarness.onboarded(profile, notice)
+					.verified(notice, extracted(VerifiedCriteria.gpa("g", AcademicPeriod.PREVIOUS_SEMESTER, "4.5"),
+							preferred)), notice, ELIGIBLE);
+
+			assertThat(detail.conditionChecks()).extracting(ConditionCheck::result)
+					.containsExactly("MATCH", "MISMATCH");
 		}
 	}
 
 	@Nested
-	@DisplayName("조건 자체를 잘못 판정한다")
-	class WrongJudgement {
+	@DisplayName("성적과 학년")
+	class GpaAndGrade {
 
-		@Test
-		@DisplayName("현재: 직전 학기 2.5·누적 4.0 인 학생이 '직전 학기 3.0 이상' 을 충족한다")
-		void cumulativeGpaReplacesPreviousSemester() {
-			Scholarship target = scholarship(1L, "직전 학기 성적 장학금", "가상재단");
-			Notice notice = notice(target, requiredGpa(target, "직전 학기 평점 3.0 이상"));
-			UserProfile profile = UserProfile.builder().semesterGpa(gpa("2.50")).cumulativeGpa(gpa("4.00")).build();
+		@ParameterizedTest(name = "직전 {0}, 누적 {1} → {2}")
+		@CsvSource({"2.50,4.00,INELIGIBLE", "3.00,2.00,ELIGIBLE"})
+		@DisplayName("기준 학기와 만점을 명시한 평점은 그 학기 평점으로만 대조한다")
+		void statedPeriodAndScale(String previous, String cumulative, Status expected) {
+			Notice notice = notice(scholarship(1L, "직전 학기 성적 장학금", "가상재단"));
+			UserProfile profile = UserProfile.builder().semesterGpa(gpa(previous))
+					.cumulativeGpa(gpa(cumulative)).build();
 
-			// 고친 뒤 기대 결과: 직전 학기 평점으로 대조해 MISMATCH, 최종 INELIGIBLE.
-			// 만점 체계를 확인할 수 없으면 계약에 따라 UNKNOWN, NEEDS_VERIFICATION. 어느 쪽이든 MATCH 는 아니다.
-			assertThat(judgeOnly(profile, notice)).isEqualTo(Result.MATCH);
-			assertRecommendedAsEligible(profile, notice);
+			assertEverywhere(RecommendationHarness.onboarded(profile, notice).verified(notice,
+					extracted(VerifiedCriteria.gpa("g", AcademicPeriod.PREVIOUS_SEMESTER, "4.5"))), notice, expected);
+		}
+
+		@ParameterizedTest(name = "기준 학기 {0}, 만점 {1}")
+		@CsvSource({"PREVIOUS_SEMESTER,", ",4.5", ","})
+		@DisplayName("공고에 만점이나 기준 학기가 없으면 추정하지 않고 확인 필요로 둔다")
+		void missingPeriodOrScale(AcademicPeriod period, String scale) {
+			Notice notice = notice(scholarship(1L, "성적 장학금", "가상재단"));
+			UserProfile profile = UserProfile.builder().semesterGpa(gpa("4.30")).cumulativeGpa(gpa("4.30")).build();
+
+			assertEverywhere(RecommendationHarness.onboarded(profile, notice).verified(notice,
+					extracted(VerifiedCriteria.gpa("g", period, scale))), notice, NEEDS_VERIFICATION);
+		}
+
+		@ParameterizedTest(name = "{0} → {1}")
+		@CsvSource({"1학년,INELIGIBLE", "2학년,ELIGIBLE", "3학년,ELIGIBLE"})
+		@DisplayName("'2학년 이상' 은 3학년도 충족한다")
+		void gradeOrAbove(String grade, Status expected) {
+			Notice notice = notice(scholarship(1L, "2학년 이상 장학금", "가상재단"));
+
+			assertEverywhere(RecommendationHarness.onboarded(UserProfile.builder().grade(grade).build(), notice)
+					.verified(notice, extracted(VerifiedCriteria.gradeAtLeast("y", 2))), notice, expected);
 		}
 
 		@ParameterizedTest(name = "저장값 {0} {1}~{2}")
 		@CsvSource({"BETWEEN,3,4", "GTE,3,"})
-		@DisplayName("현재: 3학년이 '2학년 이상' 을 충족하지 못한다. 규칙 파서와 LLM 파서의 저장 형태 모두 같다")
-		void gradeOrAbove(ConditionOperator operator, Integer value, Integer max) {
+		@DisplayName("검수하지 않은 '2학년 이상' 은 저장 형태와 관계없이 3학년을 탈락시키지 않는다")
+		void unverifiedGrade(ConditionOperator operator, Integer value, Integer max) {
 			Scholarship target = scholarship(1L, "2학년 이상 장학금", "가상재단");
-			Notice notice = notice(target, condition(target, ConditionType.GRADE_LEVEL,
-					ConditionNecessity.REQUIRED, "2학년 이상", operator, value, max));
-			RecommendationHarness harness = RecommendationHarness.onboarded(
-					UserProfile.builder().grade("3학년").build(), notice);
+			Notice notice = notice(target, condition(target, ConditionType.GRADE_LEVEL, REQUIRED, "2학년 이상",
+					operator, value, max));
 
-			// 고친 뒤 기대 결과: MATCH, 다른 필수 조건이 없으므로 ELIGIBLE.
-			assertThat(harness.judge(notice)).extracting(ConditionJudgement::result)
-					.containsExactly(Result.MISMATCH);
-			assertThat(harness.curate().featured()).isEmpty();
-			assertThat(harness.curate().ineligibleScholarships())
-					.extracting(ScholarshipCard::scholarshipId).containsExactly(1L);
-		}
-
-		@Test
-		@DisplayName("현재: 서울대 학생이 서울시립대 조건을 충족한다")
-		void schoolNameSubstring() {
-			Scholarship target = scholarship(1L, "서울시립대 장학금", "가상재단");
-			Notice notice = notice(target, condition(target, ConditionType.UNIVERSITY_TYPE,
-					ConditionNecessity.REQUIRED, "서울시립대학교 재학생"));
-			UserProfile profile = UserProfile.builder().school(EligibilityFixtures.SEOUL_NATIONAL).build();
-
-			// 고친 뒤 기대 결과: 학교 ID 로 대조해 MISMATCH, 최종 INELIGIBLE.
-			assertThat(judgeOnly(profile, notice)).isEqualTo(Result.MATCH);
-			assertRecommendedAsEligible(profile, notice);
+			assertEverywhere(RecommendationHarness.onboarded(UserProfile.builder().grade("3학년").build(), notice),
+					notice, NEEDS_VERIFICATION);
 		}
 	}
 
 	@Nested
-	@DisplayName("온보딩 미완료 사용자를 화면마다 다르게 다룬다")
-	class NotOnboarded {
+	@DisplayName("전형이 여러 개인 공고")
+	class Routes {
+
+		private final Notice notice = notice(scholarship(1L, "학교별 전형 장학금", "가상재단"));
+		private final EligibilityCriteria criteria = VerifiedCriteria.withRoutes(
+				List.of(VerifiedCriteria.incomeAtMost("income", 3)),
+				route("A", VerifiedCriteria.school("a", REQUIRED, HUFS)),
+				route("B", VerifiedCriteria.school("b", REQUIRED, KONKUK)));
+
+		@Test
+		@DisplayName("전형 하나를 충족하면 지원 가능이고 상세에서 어느 전형인지 알 수 있다")
+		void oneRouteMatched() {
+			ScholarshipDetailResponse detail = assertEverywhere(RecommendationHarness.onboarded(
+					UserProfile.builder().school(KONKUK).incomeLevel(2).build(), notice)
+					.verified(notice, criteria), notice, ELIGIBLE);
+
+			assertThat(detail.matchedRouteIds()).containsExactly("B");
+			assertThat(detail.conditionChecks())
+					.extracting(ConditionCheck::routeId, ConditionCheck::routeHeading, ConditionCheck::result)
+					.containsExactly(org.assertj.core.groups.Tuple.tuple(null, null, "MATCH"),
+							org.assertj.core.groups.Tuple.tuple("A", "전형 A", "MISMATCH"),
+							org.assertj.core.groups.Tuple.tuple("B", "전형 B", "MATCH"));
+			assertThat(detail.matchReasons()).doesNotContain("다른 학교 대상(건국대학교)");
+		}
+
+		@Test
+		@DisplayName("모든 전형이 다른 학교 전용이면 미충족 목록에도 올리지 않는다")
+		void everyRouteForOtherSchools() {
+			RecommendationHarness harness = RecommendationHarness.onboarded(
+					UserProfile.builder().school(KYUNGHEE).incomeLevel(2).build(), notice).verified(notice, criteria);
+
+			assertEverywhere(harness, notice, INELIGIBLE);
+			assertThat(harness.curate().ineligibleScholarships()).isEmpty();
+		}
+
+		@Test
+		@DisplayName("학교는 맞고 소득만 넘으면 미충족 목록에 나온다")
+		void incomeOnly() {
+			RecommendationHarness harness = RecommendationHarness.onboarded(
+					UserProfile.builder().school(KONKUK).incomeLevel(9).build(), notice).verified(notice, criteria);
+
+			assertEverywhere(harness, notice, INELIGIBLE);
+			assertThat(harness.curate().ineligibleScholarships())
+					.extracting(ScholarshipCard::scholarshipId).containsExactly(1L);
+		}
+	}
+
+	@Nested
+	@DisplayName("개인 판정을 하지 않는 사용자")
+	class NotPersonalized {
 
 		/** 프로필 행이 없는 회원과, 행은 있지만 온보딩을 끝내지 않은 회원. */
 		enum ProfileState { MISSING, INCOMPLETE }
 
 		@ParameterizedTest
 		@EnumSource(ProfileState.class)
-		@DisplayName("현재: 큐레이팅은 온보딩을 요구하지만 홈 건수와 맞춤 달력에는 공고가 들어간다")
-		void homeAndCalendarSkipOnboardingCheck(ProfileState state) {
-			Scholarship target = scholarship(1L, "소득 조건 장학금", "가상재단");
-			Notice notice = notice(target, requiredIncome(target));
+		@DisplayName("온보딩 미완료면 홈 건수는 0, 맞춤 달력과 알림은 비고, 카드와 상세의 상태는 null 이다")
+		void notOnboarded(ProfileState state) {
+			Notice notice = notice(scholarship(1L, "제한 없는 장학금", "가상재단"));
 			UserProfile profile = state == ProfileState.MISSING ? null : UserProfile.builder().build();
-			RecommendationHarness harness = RecommendationHarness.notOnboarded(profile, notice);
+			RecommendationHarness harness = RecommendationHarness.notOnboarded(profile, notice)
+					.verified(notice, VerifiedCriteria.noRestrictions());
 
-			assertThat(harness.curate().viewMode()).isEqualTo(CuratedViewMode.ONBOARDING_REQUIRED);
-			// 고친 뒤 기대 결과: 홈의 신규 맞춤 건수는 0, 맞춤 달력은 비어 있다. 세 화면이 같은 자격 상태를 쓴다.
-			assertThat(harness.home().newMatchedCount()).isEqualTo(1);
-			assertThat(harness.home().hasNewMatched()).isTrue();
-			assertThat(harness.matchedCalendar(notice).events())
-					.extracting(event -> event.scholarshipId()).containsExactly(1L);
+			CuratedScholarshipResponse curated = harness.curate();
+			assertThat(curated.viewMode()).isEqualTo(CuratedViewMode.ONBOARDING_REQUIRED);
+			assertThat(curated.needsVerificationScholarships()).isEmpty();
+			// 프론트가 미충족 카드로 그리지 않도록 eligible 은 true 를 유지한다.
+			assertThat(curated.featured()).singleElement().satisfies(card -> {
+				assertThat(card.eligible()).isTrue();
+				assertThat(card.eligibilityStatus()).isNull();
+			});
+			assertThat(harness.home().newMatchedCount()).isZero();
+			assertThat(harness.home().urgentDeadlineCount()).isZero();
+			assertThat(harness.home().hasNewMatched()).isFalse();
+			assertThat(harness.matchedCalendar(notice).events()).isEmpty();
+			assertThat(harness.notificationTargets(20)).isEmpty();
+			assertThat(harness.detail(notice).eligibilityStatus()).isNull();
+			assertThat(harness.detail(notice).matchReasons()).isEmpty();
+		}
+
+		@Test
+		@DisplayName("비로그인 상세는 조건을 보여주되 모두 판정 불가다")
+		void guestDetail() {
+			Scholarship target = scholarship(1L, "소득 장학금", "가상재단");
+			Notice notice = notice(target, requiredIncome(target));
+
+			ScholarshipDetailResponse detail = RecommendationHarness.notOnboarded(null, notice).guestDetail(notice);
+
+			assertThat(detail.eligibilityStatus()).isNull();
+			assertThat(detail.conditionChecks()).singleElement().satisfies(check -> {
+				assertThat(check.requirement()).isEqualTo("소득 8분위 이하");
+				assertThat(check.result()).isEqualTo("UNKNOWN");
+				assertThat(check.unknownReason()).isEqualTo(UnknownReason.MISSING_PROFILE);
+			});
 		}
 	}
 
@@ -195,58 +334,106 @@ class EligibilityAndViewRegressionTest {
 	class IssueCases {
 
 		@Test
-		@DisplayName("현재: #1873 한국외대 세부 전공 공고를 건국대 공학계열 학생이 충족한다")
+		@DisplayName("#1873 한국외대 세부 전공 공고는 건국대 공학계열 학생에게 지원 가능이 아니다")
 		void notice1873() {
 			Notice notice = EligibilityFixtures.notice1873();
+			UserProfile profile = EligibilityFixtures.issueProfile();
 
-			// 고친 뒤 기대 결과: 대상 학교·세부 전공이 원문대로 저장되면 MISMATCH, 최종 INELIGIBLE.
-			// 세부 전공을 해석하지 못한 상태라면 UNKNOWN, NEEDS_VERIFICATION.
-			assertThat(judgeOnly(EligibilityFixtures.issueProfile(), notice)).isEqualTo(Result.MATCH);
-			CuratedScholarshipResponse response = assertRecommendedAsEligible(
-					EligibilityFixtures.issueProfile(), notice);
-			assertThat(response.featured().get(0).matchReasons()).contains("전공 계열 일치");
+			assertEverywhere(RecommendationHarness.onboarded(profile, notice), notice, NEEDS_VERIFICATION);
+
+			Condition unresolvedMajor = VerifiedCriteria.condition("m", ConditionType.MAJOR_FIELD, REQUIRED,
+					new Membership(MembershipOperator.INCLUDED,
+							List.of(new Target(TargetType.MAJOR, null, "TESOL영어학"))), "TESOL영어학 전공자");
+			assertEverywhere(RecommendationHarness.onboarded(profile, notice)
+					.verified(notice, extracted(unresolvedMajor)), notice, NEEDS_VERIFICATION);
+			assertEverywhere(RecommendationHarness.onboarded(profile, notice).verified(notice,
+					extracted(VerifiedCriteria.school("s", REQUIRED, HUFS), unresolvedMajor)), notice, INELIGIBLE);
 		}
 
 		@Test
-		@DisplayName("현재: #1831 한국외대 소속 조건이 빠진 공고가 건국대 학생에게 추천된다")
+		@DisplayName("#1831 한국외대 소속 조건이 빠진 공고는 확인 필요, 채워지면 미충족이다")
 		void notice1831() {
 			Notice notice = EligibilityFixtures.notice1831();
+			UserProfile profile = EligibilityFixtures.issueProfile();
 
-			assertThat(notice.conditions()).extracting(condition -> condition.getConditionType())
-					.doesNotContain(ConditionType.UNIVERSITY_TYPE);
-			// 고친 뒤 기대 결과: 대상 학교가 빠진 공고라 공개 단계에서 막힌다. 판정기에 들어오면 NEEDS_VERIFICATION.
-			// 원문 근거로 한국외대가 채워지면 INELIGIBLE. 원문에 없는 성적 조건은 제거한다.
-			assertRecommendedAsEligible(EligibilityFixtures.issueProfile(), notice);
+			assertEverywhere(RecommendationHarness.onboarded(profile, notice), notice, NEEDS_VERIFICATION);
+			assertEverywhere(RecommendationHarness.onboarded(profile, notice).verified(notice,
+					extracted(VerifiedCriteria.school("s", REQUIRED, HUFS))), notice, INELIGIBLE);
 		}
 
 		@Test
-		@DisplayName("현재: #1794 필수 5개 중 성적만 확인된 공고가 지원 가능이다")
+		@DisplayName("#1794 필수 5개 중 성적만 확인된 공고는 확인 필요다")
 		void notice1794() {
 			Notice notice = EligibilityFixtures.notice1794();
-			RecommendationHarness harness = RecommendationHarness.onboarded(
-					EligibilityFixtures.issueProfile(), notice);
 
-			assertThat(harness.judge(notice)).extracting(ConditionJudgement::result).containsExactly(
-					Result.MATCH, Result.UNKNOWN, Result.UNKNOWN, Result.UNKNOWN, Result.UNKNOWN);
-			// 고친 뒤 기대 결과: NEEDS_VERIFICATION. 상단 추천과 지원 가능 건수에서 빠진다.
-			assertRecommendedAsEligible(EligibilityFixtures.issueProfile(), notice);
+			assertEverywhere(RecommendationHarness.onboarded(EligibilityFixtures.issueProfile(), notice),
+					notice, NEEDS_VERIFICATION);
 		}
 	}
 
-	private static Result judgeOnly(UserProfile profile, Notice notice) {
-		return RecommendationHarness.onboarded(profile, notice).judge(notice).get(0).result();
+	@Test
+	@DisplayName("추천 알림은 상단 5건을 빼지 않고 지원 가능한 공고를 순위대로 최대 건수만큼 고른다")
+	void notificationsFollowRanking() {
+		Notice[] notices = new Notice[8];
+		for (int i = 0; i < notices.length; i++) {
+			Scholarship target = scholarship(i + 1L, "장학금" + i, "가상재단" + i);
+			notices[i] = notice(target, requiredGpa(target, "평점 3.0 이상"));
+		}
+		RecommendationHarness harness = RecommendationHarness.onboarded(student(KONKUK), notices);
+		for (int i = 0; i < notices.length - 1; i++) {
+			harness.verified(notices[i], VerifiedCriteria.noRestrictions());
+		}
+
+		List<Long> featured = harness.curate().featured().stream().map(ScholarshipCard::scholarshipId).toList();
+
+		assertThat(featured).hasSize(7);
+		assertThat(harness.notificationTargets(20)).isEqualTo(featured);
+		assertThat(harness.notificationTargets(3)).isEqualTo(featured.subList(0, 3));
 	}
 
-	/** 공고 한 건이 상단 추천·지원 가능 건수·홈 건수·맞춤 달력에 모두 들어가는 현재 동작. */
-	private static CuratedScholarshipResponse assertRecommendedAsEligible(UserProfile profile, Notice notice) {
-		RecommendationHarness harness = RecommendationHarness.onboarded(profile, notice);
-		CuratedScholarshipResponse response = harness.curate();
-		assertThat(response.featured()).extracting(ScholarshipCard::scholarshipId).containsExactly(notice.id());
-		assertThat(response.featured().get(0).eligible()).isTrue();
-		assertThat(response.featuredCount()).isEqualTo(1);
-		assertThat(harness.home().newMatchedCount()).isEqualTo(1);
+	@Test
+	@DisplayName("공고가 여러 건이어도 조건은 한 번에 읽는다")
+	void loadsConditionsOnce() {
+		RecommendationHarness harness = RecommendationHarness.onboarded(student(KONKUK),
+				EligibilityFixtures.notice1794(), EligibilityFixtures.notice1831(), EligibilityFixtures.notice1873());
+
+		harness.curate();
+
+		harness.verifyConditionsLoadedOnce();
+	}
+
+	private static UserProfile student(School school) {
+		return UserProfile.builder().school(school).build();
+	}
+
+	/** 공고 한 건의 상태가 목록·건수·홈·맞춤 달력·상세·알림에서 모두 같은지 본다. */
+	private static ScholarshipDetailResponse assertEverywhere(RecommendationHarness harness, Notice notice,
+			Status expected) {
+		CuratedScholarshipResponse curated = harness.curate();
+		List<Long> whenEligible = expected == ELIGIBLE ? List.of(notice.id()) : List.of();
+
+		assertThat(curated.featured()).extracting(ScholarshipCard::scholarshipId).isEqualTo(whenEligible);
+		assertThat(curated.featuredCount()).isEqualTo(whenEligible.size());
+		assertThat(curated.needsVerificationScholarships()).extracting(ScholarshipCard::scholarshipId)
+				.isEqualTo(expected == NEEDS_VERIFICATION ? List.of(notice.id()) : List.of());
+		if (expected != ELIGIBLE) {
+			assertThat(curated.campusScholarships()).isEmpty();
+			assertThat(curated.otherScholarships()).isEmpty();
+		}
+		for (List<ScholarshipCard> section : List.of(curated.featured(), curated.campusScholarships(),
+				curated.otherScholarships(), curated.needsVerificationScholarships(),
+				curated.ineligibleScholarships())) {
+			assertThat(section).allSatisfy(card -> {
+				assertThat(card.eligibilityStatus()).isEqualTo(expected);
+				assertThat(card.eligible()).isEqualTo(expected == ELIGIBLE);
+			});
+		}
+		assertThat(harness.home().newMatchedCount()).isEqualTo(whenEligible.size());
 		assertThat(harness.matchedCalendar(notice).events())
-				.extracting(event -> event.scholarshipId()).containsExactly(notice.id());
-		return response;
+				.extracting(event -> event.scholarshipId()).isEqualTo(whenEligible);
+		assertThat(harness.notificationTargets(20)).isEqualTo(whenEligible);
+		ScholarshipDetailResponse detail = harness.detail(notice);
+		assertThat(detail.eligibilityStatus()).isEqualTo(expected);
+		return detail;
 	}
 }

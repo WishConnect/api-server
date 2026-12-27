@@ -77,9 +77,11 @@ public class ScholarshipController {
 	 */
 	@Operation(summary = "사용자 상태별 장학금 큐레이팅", description = """
 			GUEST, ONBOARDING_REQUIRED, PERSONALIZED가 모두 사용하는 API입니다.
+			자격 상태(eligibilityStatus)는 ELIGIBLE, NEEDS_VERIFICATION, INELIGIBLE이며 GUEST·ONBOARDING_REQUIRED에서는 null입니다.
+			featured·campusScholarships·otherScholarships·featuredCount에는 ELIGIBLE만 들어가고, NEEDS_VERIFICATION은 needsVerificationScholarships로 따로 내려줍니다.
 			PERSONALIZED의 featured는 지원 가능한 전체를 점수 내림차순·동점이면 마감 임박순으로 내려줍니다.
 			campusScholarships는 지원 가능하고 운영기관에 사용자 학교명이 포함된 교내 장학금입니다.
-			유형·마감·금액·스크랩 필터는 마지막 영역의 ineligibleScholarships와 otherScholarships에만 공통 적용됩니다.
+			유형·마감·금액·스크랩 필터는 마지막 영역의 ineligibleScholarships, needsVerificationScholarships, otherScholarships에만 공통 적용됩니다.
 			응답의 rankerVersion과 카드별 section은 POST /events에 그대로 전달해야 합니다.
 			category는 현재 수용만 하고 필터링하지 않으며, sort는 GUEST에서만 사용합니다.
 			""")
@@ -134,7 +136,7 @@ public class ScholarshipController {
 	/** 장학금 상세(요약 테이블 + 선발 일정 타임라인 + 제출 서류 + 매칭 사유). */
 	@GetMapping("/{scholarshipId}")
 	@Operation(summary = "장학금 상세 조회", description = "요약 정보, 모집 기간, 선발 일정, 제출 서류, 자소서·면접 필요 여부와 근거, 조건별 자격 판정, 추천 이유를 반환합니다. "
-			+ "비로그인도 조회할 수 있으며 이때 isScrapped는 false, matchReasons는 빈 배열, 조건 판정은 UNKNOWN입니다. "
+			+ "비로그인도 조회할 수 있으며 이때 isScrapped는 false입니다. 비로그인·온보딩 미완료는 eligibilityStatus가 null, matchReasons는 빈 배열, 조건 판정은 UNKNOWN입니다. "
 			+ "selectionSchedule: 접수(APPLICATION) 단계를 관리자가 따로 입력하지 않았고 모집기간이 있으면 모집기간으로 만든 "
 			+ "\"서류접수\" 줄이 맨 앞에 오고, 그 뒤에 입력된 일정이 순서대로 옵니다. status 는 한국 날짜 기준으로 조회 때 계산하며, "
 			+ "날짜 미정(TBD) 단계는 현재 UPCOMING 으로 내려갑니다(date 에 미정 문구).")

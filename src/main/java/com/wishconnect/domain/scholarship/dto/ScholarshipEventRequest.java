@@ -39,7 +39,7 @@ public record ScholarshipEventRequest(
 			String viewMode,
 
 			@Schema(description = "어느 섹션인가. featured(마감임박) / campus(교내) / other(추천) "
-					+ "/ ineligible(조건 미충족). 섹션별로 나눠 봐야 무엇이 먹히는지 알 수 있다.",
+					+ "/ ineligible(조건 미충족) / needsVerification(자격 확인 필요). 섹션별로 나눠 봐야 무엇이 먹히는지 알 수 있다.",
 					example = "other")
 			String section,
 

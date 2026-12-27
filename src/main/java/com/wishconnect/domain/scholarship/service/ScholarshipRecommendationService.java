@@ -13,25 +13,21 @@ import com.wishconnect.domain.scholarship.dto.CuratedFilters;
 import com.wishconnect.domain.scholarship.dto.DeadlineFilter;
 import com.wishconnect.domain.scholarship.dto.CuratedViewMode;
 import com.wishconnect.domain.scholarship.dto.HomeSummaryResponse;
+import com.wishconnect.domain.scholarship.eligibility.ConditionDescriber;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityAssessment;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityAssessment.JudgedCondition;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Result;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status;
+import com.wishconnect.domain.scholarship.eligibility.ScholarshipEligibilityService;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
-import com.wishconnect.domain.scholarship.entity.ScholarshipCondition;
 import com.wishconnect.domain.scholarship.entity.ScholarshipType;
-import com.wishconnect.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipRepository;
 import com.wishconnect.domain.scholarship.repository.ScrapRepository;
-import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
-import com.wishconnect.domain.scholarship.entity.ConditionType;
-import com.wishconnect.domain.scholarship.util.ConditionMatcher;
 import com.wishconnect.domain.scholarship.util.MatchProfile;
 import com.wishconnect.domain.scholarship.util.ScholarshipRanker;
-import com.wishconnect.domain.scholarship.util.ConditionMatcher.Evaluation;
-import com.wishconnect.domain.scholarship.util.ConditionMatcher.Result;
 import com.wishconnect.domain.user.entity.User;
 import com.wishconnect.domain.user.entity.UserProfile;
-import com.wishconnect.domain.user.repository.UserFamilyTypeRepository;
-import com.wishconnect.domain.user.repository.UserInterestRepository;
-import com.wishconnect.domain.user.repository.UserProfileRepository;
 import com.wishconnect.domain.user.repository.UserRepository;
 import com.wishconnect.global.exception.CustomException;
 import com.wishconnect.global.exception.ErrorCode;
@@ -59,14 +55,9 @@ import org.springframework.transaction.annotation.Transactional;
 - PERSONALIZED: 아래 프로필 룰 기반 추천(Phase 1).
 
 PERSONALIZED 의 규칙:
-- 조건별 판정은 충족/불충족/판정불가 3값(ConditionMatcher). 판정불가는 탈락 사유로 쓰지 않는다.
-- 게이트는 자격요건(REQUIRED)의 불충족뿐이다. 우대사항(PREFERRED)은 안 맞아도 지원할 수 있어
-  탈락시키지 않고 순위만 낮춘다. 이 구분이 없으면 조건을 성실히 채울수록 추천이 비어간다 —
-  공고문에는 자격요건만큼 우대사항이 많다.
-- 점수 = 충족 비율(최대 70) + 판정 가능 조건 존재 가점(10) + 마감 임박 가점(20).
+- 자격은 ScholarshipEligibilityService 가 판정한다. 여기서는 상태에 따라 섹션을 나누고 순서만 매긴다.
+- featured·campus·other·건수에는 ELIGIBLE 만 넣는다. NEEDS_VERIFICATION 은 따로 내려준다.
 - featured = 지원 가능 공고 전체(점수순, 동점은 마감순). campus = 소속 학교 키워드를 포함한 교내(INTERNAL).
-
-조건 데이터가 아예 없는 공고는 여전히 전부 동점이다. 랭킹 방식 자체는 별도로 검토 중이다.
  */
 @Service
 @RequiredArgsConstructor
@@ -89,6 +80,7 @@ public class ScholarshipRecommendationService {
 	private static final String SECTION_CAMPUS = "campus";
 	private static final String SECTION_OTHER = "other";
 	private static final String SECTION_INELIGIBLE = "ineligible";
+	private static final String SECTION_NEEDS_VERIFICATION = "needsVerification";
 	private static final int NEW_MATCHED_DAYS = 7;
 
 	private final ScholarshipRepository scholarshipRepository;
@@ -96,17 +88,13 @@ public class ScholarshipRecommendationService {
 	private final EssayRepository essayRepository;
 	// 같은 이유로 "새로운 인사이트" 칸도 여기서 센다.
 	private final InsightRepository insightRepository;
-	private final ScholarshipConditionRepository scholarshipConditionRepository;
-	private final UserProfileRepository userProfileRepository;
-	// 조건이 마스터 ID 로 저장돼 있어(scholarship_condition_ref) 사용자 쪽 값도 ID 집합으로 필요하다.
-	private final UserFamilyTypeRepository userFamilyTypeRepository;
-	private final UserInterestRepository userInterestRepository;
+	private final ScholarshipEligibilityService eligibilityService;
 	private final UserRepository userRepository;
 	private final ScrapRepository scrapRepository;
 	// 카드 그리드가 포스터 중심이라 목록에서도 이미지를 함께 내려준다.
 	private final ImageRepository imageRepository;
 	private final ImageStorageService imageStorageService;
-	// 사는 곳·다니는 학교가 다른 공고를 걷어내는 관문. 자격 판정과 분리해 둔다.
+	// 조건 미충족 목록에서 다른 학교·다른 지역 전용 공고를 걷어낸다.
 	private final ScholarshipEligibilityGate eligibilityGate;
 
 	/**
@@ -132,11 +120,9 @@ public class ScholarshipRecommendationService {
 		if (userId == null) {
 			return guestCurated(sort, page, size);
 		}
-		UserProfile profile = userProfileRepository.findByUserId(userId).orElse(null);
-		if (profile == null || !profile.isOnboardingCompleted()) {
-			return onboardingRequiredCurated(userId);
-		}
-		return personalizedCurated(userId, profile, page, size, filters);
+		return eligibilityService.findPersonalProfile(userId)
+				.map(profile -> personalizedCurated(userId, profile, page, size, filters))
+				.orElseGet(() -> onboardingRequiredCurated(userId));
 	}
 
 	/**
@@ -157,11 +143,11 @@ public class ScholarshipRecommendationService {
 
 		// 비로그인은 스크랩 상태가 없고(로그인해야 스크랩할 수 있다) 판정 근거도 없다.
 		List<ScholarshipCard> cards = paged.items().stream()
-				.map(s -> ScholarshipCard.of(SECTION_OTHER, s, posters.get(s.getId()), 0, List.of(), true, false))
+				.map(s -> ScholarshipCard.of(SECTION_OTHER, s, posters.get(s.getId()), 0, List.of(), null, false))
 				.toList();
 
 		return new CuratedScholarshipResponse(CuratedViewMode.GUEST, ScholarshipRanker.RANKER_VERSION,
-				List.of(), 0, 0, List.of(), List.of(), cards, paged.pagination());
+				List.of(), 0, 0, List.of(), List.of(), List.of(), cards, paged.pagination());
 	}
 
 	/**
@@ -191,17 +177,17 @@ public class ScholarshipRecommendationService {
 		Map<Long, String> posters = findPosterUrls(featuredIds);
 
 		List<ScholarshipCard> cards = featured.stream()
-				.map(s -> ScholarshipCard.of(SECTION_FEATURED, s, posters.get(s.getId()), 0, List.of(), true,
+				.map(s -> ScholarshipCard.of(SECTION_FEATURED, s, posters.get(s.getId()), 0, List.of(), null,
 						scrappedIds.contains(s.getId())))
 				.toList();
 
 		return new CuratedScholarshipResponse(CuratedViewMode.ONBOARDING_REQUIRED, ScholarshipRanker.RANKER_VERSION,
-				cards, 0, 0, List.of(), List.of(), List.of(), new Pagination(1, 0, 0, 0));
+				cards, 0, 0, List.of(), List.of(), List.of(), List.of(), new Pagination(1, 0, 0, 0));
 	}
 
 	private CuratedScholarshipResponse personalizedCurated(
-			UUID userId, UserProfile profile, int page, int size, CuratedFilters filters) {
-		MatchProfile matchProfile = matchProfileOf(userId, profile);
+			UUID userId, MatchProfile matchProfile, int page, int size, CuratedFilters filters) {
+		UserProfile profile = matchProfile.profile();
 		List<ScoredScholarship> scored = scoreOpenScholarships(matchProfile);
 
 		// 화면에 노출되는 카드(featured/교내/그외)의 스크랩 여부를 한 번에 조회한다.
@@ -211,18 +197,7 @@ public class ScholarshipRecommendationService {
 		Map<Long, String> posters = findPosterUrls(
 				scored.stream().map(s -> s.scholarship().getId()).toList());
 
-		// 사는 곳·다니는 학교가 다른 공고를 먼저 걷어낸다.
-		//
-		// 타입(INTERNAL)으로 거르던 방식은 새어 나갔다. 학교를 짚는 공고 17건 중 16건이
-		// INTERNAL 이 아니라 WORK_STUDY(9)·EXTERNAL(7) 로 분류돼 있어, 인천대 근로장학금이
-		// 그대로 통과했다. 그래서 타입이 아니라 <학교 id·조건·제목> 을 본다.
-		//
-		// 자격 게이트(eligible)와 따로 거는 이유도 있다. 자격 게이트는 우대사항(PREFERRED)과
-		// 통합 공고(combined)를 봐주는데, 사는 곳·다니는 학교는 봐주면 안 된다.
-		List<ScoredScholarship> eligibleList = scored.stream()
-				.filter(ScoredScholarship::eligible)
-				.filter(s -> eligibilityGate.belongsTo(s.scholarship(), s.conditions(), matchProfile))
-				.toList();
+		List<ScoredScholarship> eligibleList = scored.stream().filter(ScoredScholarship::eligible).toList();
 
 		// 프론트가 처음 5건과 더보기를 나누므로, 지원 가능한 전체를 정렬해 내려준다.
 		// 교내·교외·근로를 모두 포함하고 점수 동점일 때만 마감일을 본다.
@@ -256,12 +231,19 @@ public class ScholarshipRecommendationService {
 		// 다만 사는 곳·다니는 학교가 다른 공고는 "조건이 아쉬운 공고"가 아니라 애초에 상관없는
 		// 공고라, 여기에도 올리지 않는다.
 		List<ScoredScholarship> ineligibleRanked = scored.stream()
-				.filter(s -> !s.eligible())
-				.filter(s -> eligibilityGate.belongsTo(s.scholarship(), s.conditions(), matchProfile))
+				.filter(s -> s.status() == Status.INELIGIBLE)
+				.filter(s -> eligibilityGate.belongsTo(s.assessment()))
 				.filter(s -> matchesFilters(s, filters, scrappedIds))
 				.sorted(recommendationComparator()).toList();
 		List<ScholarshipCard> ineligible = ineligibleRanked.stream()
 				.map(s -> s.toCard(SECTION_INELIGIBLE, scrappedIds, posters))
+				.toList();
+
+		List<ScholarshipCard> needsVerification = scored.stream()
+				.filter(s -> s.status() == Status.NEEDS_VERIFICATION)
+				.filter(s -> matchesFilters(s, filters, scrappedIds))
+				.sorted(recommendationComparator())
+				.map(s -> s.toCard(SECTION_NEEDS_VERIFICATION, scrappedIds, posters))
 				.toList();
 
 		Page<ScholarshipCard> paged = slice(others, page, size);
@@ -274,6 +256,7 @@ public class ScholarshipRecommendationService {
 				calculateProfileCompletionRate(profile),
 				campus,
 				ineligible,
+				needsVerification,
 				paged.items(),
 				paged.pagination()
 		);
@@ -402,12 +385,10 @@ public class ScholarshipRecommendationService {
 
 	@Transactional(readOnly = true)
 	public HomeSummaryResponse getHomeSummary(UUID userId) {
-		// 큐레이팅 목록과 같은 기준으로 세야 한다. 관문을 빠뜨리면 홈의 "새 맞춤 장학금 N건" 이
-		// 목록에 없는 공고까지 세어 숫자가 어긋난다.
-		MatchProfile summaryProfile = matchProfileOf(userId);
-		List<ScoredScholarship> eligibleList = scoreOpenScholarships(summaryProfile).stream()
+		// 큐레이팅 목록과 같은 판정으로 센다. 온보딩을 끝내지 않았으면 맞춤 건수는 0 이다.
+		List<ScoredScholarship> eligibleList = eligibilityService.findPersonalProfile(userId)
+				.map(this::scoreOpenScholarships).orElse(List.of()).stream()
 				.filter(ScoredScholarship::eligible)
-				.filter(s -> eligibilityGate.belongsTo(s.scholarship(), s.conditions(), summaryProfile))
 				.toList();
 
 		LocalDateTime newSince = LocalDateTime.now().minusDays(NEW_MATCHED_DAYS);
@@ -430,7 +411,7 @@ public class ScholarshipRecommendationService {
 	}
 
 	/**
-	 * 주어진 후보 중 사용자가 지원 가능한(불충족 조건이 하나도 없는) 장학금 id 집합.
+	 * 주어진 후보 중 사용자가 지원 가능한(ELIGIBLE) 장학금 id 집합. 온보딩을 끝내지 않았으면 비어 있다.
 	 *
 	 * <p>달력처럼 후보를 밖에서 정해 오는 화면에서 쓴다. {@link #scoreOpenScholarships} 는 OPEN 만
 	 * 대상으로 잡아 아직 모집 시작 전(UPCOMING)인 공고가 빠지는데, 달력은 그걸 보여줘야 하므로
@@ -441,29 +422,30 @@ public class ScholarshipRecommendationService {
 		if (candidates.isEmpty()) {
 			return Set.of();
 		}
-		MatchProfile matchProfile = matchProfileOf(userId);
-		Map<Long, List<ScholarshipCondition>> conditionsByScholarshipId =
-				scholarshipConditionRepository.findAllByScholarshipIn(candidates).stream()
-						.collect(Collectors.groupingBy(condition -> condition.getScholarship().getId()));
-
-		return candidates.stream()
-				.filter(scholarship -> {
-					List<ScholarshipCondition> conditions =
-							conditionsByScholarshipId.getOrDefault(scholarship.getId(), List.of());
-					// 달력도 목록과 같은 기준으로 걸러야 한다. 관문을 빠뜨리면 목록에는 없는
-					// 다른 학교·다른 지역 공고가 달력에만 남는다.
-					return score(scholarship, conditions, matchProfile).eligible()
-							&& eligibilityGate.belongsTo(scholarship, conditions, matchProfile);
-				})
-				.map(Scholarship::getId)
-				.collect(Collectors.toSet());
+		return eligibilityService.findPersonalProfile(userId)
+				.map(profile -> eligibilityService.assessAll(candidates, profile).entrySet().stream()
+						.filter(entry -> entry.getValue().status() == Status.ELIGIBLE)
+						.map(Map.Entry::getKey)
+						.collect(Collectors.toSet()))
+				.orElse(Set.of());
 	}
 
-	/** 상세 화면 등 다른 서비스에서 재사용: 특정 장학금에 대한 매칭 사유 목록. */
+	/** 추천 알림 대상. 지원 가능한 공고 id 를 추천 순위대로 준다. 온보딩을 끝내지 않았으면 비어 있다. */
 	@Transactional(readOnly = true)
-	public List<String> getMatchReasons(UUID userId, Scholarship scholarship,
-			List<ScholarshipCondition> conditions) {
-		return score(scholarship, conditions, matchProfileOf(userId)).matchReasons();
+	public List<Long> findTopEligibleIds(UUID userId, int limit) {
+		return eligibilityService.findPersonalProfile(userId)
+				.map(this::scoreOpenScholarships).orElse(List.of()).stream()
+				.filter(ScoredScholarship::eligible)
+				.sorted(recommendationComparator())
+				.limit(limit)
+				.map(s -> s.scholarship().getId())
+				.toList();
+	}
+
+	/** 상세 화면의 추천 이유. 판정은 호출한 쪽이 이미 받은 것을 그대로 쓴다. */
+	public List<String> getMatchReasons(Scholarship scholarship, EligibilityAssessment assessment,
+			MatchProfile matchProfile) {
+		return score(scholarship, assessment, matchProfile).matchReasons();
 	}
 
 	private List<ScoredScholarship> scoreOpenScholarships(MatchProfile matchProfile) {
@@ -472,124 +454,58 @@ public class ScholarshipRecommendationService {
 		if (openScholarships.isEmpty()) {
 			return List.of();
 		}
-		Map<Long, List<ScholarshipCondition>> conditionsByScholarshipId =
-				scholarshipConditionRepository.findAllByScholarshipIn(openScholarships).stream()
-						.collect(Collectors.groupingBy(condition -> condition.getScholarship().getId()));
+		Map<Long, EligibilityAssessment> assessments = eligibilityService.assessAll(openScholarships, matchProfile);
 		return openScholarships.stream()
-				.map(scholarship -> score(scholarship,
-						conditionsByScholarshipId.getOrDefault(scholarship.getId(), List.of()), matchProfile))
+				.map(scholarship -> score(scholarship, assessments.get(scholarship.getId()), matchProfile))
 				.toList();
 	}
 
-	/**
-	 * 조건 하나하나의 판정. 상세 화면이 "왜 이 장학금이 되고 안 되는지" 를 보여주는 데 쓴다.
-	 *
-	 * <p>충족만 내려주면 사용자는 탈락 이유를 알 수 없고, 판정 불가를 불충족처럼 보여주면
-	 * 자격이 있는데도 포기하게 만든다. 그래서 세 값을 그대로 내린다.
-	 */
-	@Transactional(readOnly = true)
-	public List<ConditionJudgement> judgeConditions(UUID userId, List<ScholarshipCondition> conditions) {
-		if (conditions.isEmpty()) {
-			return List.of();
-		}
-		// 통합 공고는 판정하지 않는다. 조건이 서로 다른 장학금 것이라, "시각디자인전공 불충족" 같은
-		// 표시는 지원 가능한 학생을 돌려보낸다. 목록에서는 보이는데 상세에 엑스가 잔뜩이면
-		// 앞뒤도 안 맞는다.
-		boolean judge = conditions.stream()
-				.noneMatch(c -> c.getScholarship() != null && c.getScholarship().isCombined());
-		MatchProfile matchProfile = matchProfileOf(userId);
-		return conditions.stream()
-				.map(condition -> {
-					Evaluation evaluation = judge
-							? ConditionMatcher.evaluate(condition, matchProfile)
-							: new Evaluation(Result.UNKNOWN, null);
-					return new ConditionJudgement(
-							condition.getConditionType(), condition.getNecessity(),
-							condition.getValueString(), evaluation.result(), evaluation.description());
-				})
-				.toList();
-	}
-
-	/** 조건 1건의 판정 결과. 상세 화면용이라 DTO 로 옮기기 쉬운 값만 담는다. */
-	public record ConditionJudgement(ConditionType conditionType, ConditionNecessity necessity,
-			String requirement, Result result, String description) {
-	}
-
-	/** 프로필과 매칭에 쓰는 사용자 값들을 한 번에 모은다. 없으면 모든 참조 대조가 판정 불가로 넘어간다. */
-	private MatchProfile matchProfileOf(UUID userId) {
-		if (userId == null) {
-			return MatchProfile.of(null);
-		}
-		return matchProfileOf(userId, userProfileRepository.findByUserId(userId).orElse(null));
-	}
-
-	private MatchProfile matchProfileOf(UUID userId, UserProfile profile) {
-		if (profile == null) {
-			return MatchProfile.of(null);
-		}
-		return MatchProfile.of(profile,
-				userFamilyTypeRepository.findAllByUserProfile_User_Id(userId),
-				userInterestRepository.findAllByUserProfile_User_Id(userId));
-	}
-
-	/**
-	 * 조건 판정을 점수와 지원 가능 여부로 바꾼다.
-	 *
-	 * <p>게이트는 <b>필수 조건의 불충족</b>만이다. 우대사항은 안 맞아도 지원할 수 있으므로
-	 * 탈락시키지 않고 순위만 낮춘다. 이 구분이 없으면 조건을 성실히 채울수록 추천이 비어간다 —
-	 * 공고문에는 자격요건만큼 우대사항이 많다.
-	 *
-	 * <p>부수 효과로 점수가 다시 변별력을 갖는다. 예전에는 지원 가능한 공고면 불충족이 0 이라
-	 * {@code matchCount / evaluableCount} 가 항상 1.0 이었고, 결국 나올 수 있는 점수가
-	 * 네 가지뿐이었다. 이제 우대사항 불충족이 이 비율에 반영된다.
-	 */
-	private ScoredScholarship score(Scholarship scholarship, List<ScholarshipCondition> conditions,
+	/** 이미 나온 자격 판정에 점수와 추천 이유를 붙인다. 자격 상태는 바꾸지 않는다. */
+	private ScoredScholarship score(Scholarship scholarship, EligibilityAssessment assessment,
 			MatchProfile matchProfile) {
-		List<Evaluation> evaluations = conditions.stream()
-				.map(condition -> ConditionMatcher.evaluate(condition, matchProfile))
+		boolean eligible = assessment.status() == Status.ELIGIBLE;
+		List<JudgedCondition> conditions = assessment.judgedConditions().stream()
+				.filter(judged -> !eligible || appliesToMe(judged, assessment))
 				.toList();
-		long matchCount = evaluations.stream().filter(e -> e.result() == Result.MATCH).count();
-		long mismatchCount = evaluations.stream().filter(e -> e.result() == Result.MISMATCH).count();
-		long evaluableCount = matchCount + mismatchCount;
-
-		// 여러 장학금이 한 공고에 실린 경우, 조건은 서로 다른 장학금의 것이 섞여 있다.
-		// 그대로 AND 로 걸면 아무도 통과하지 못해 공고가 목록에서 사라진다(실측: 조건 11개가
-		// 뭉쳐 시각디자인전공이면서 선교사 자녀인 학생만 지원 가능해졌다).
-		boolean eligible = true;
-		if (!scholarship.isCombined()) {
-			for (int i = 0; i < conditions.size(); i++) {
-				if (evaluations.get(i).result() == Result.MISMATCH
-						&& conditions.get(i).getNecessity() == ConditionNecessity.REQUIRED) {
-					eligible = false;
-					break;
-				}
-			}
+		long matchCount = countOf(conditions, Result.MATCH);
+		long evaluableCount = matchCount + countOf(conditions, Result.MISMATCH);
+		if (assessment.status() == Status.NEEDS_VERIFICATION) {
+			// 자격을 확인하지 못한 공고에 적합도 점수나 "자격이 맞습니다" 문구를 주지 않는다.
+			matchCount = 0;
+			evaluableCount = 0;
 		}
 		Long dDay = CuratedScholarshipResponse.calculateDday(scholarship.getApplicationEndAt());
-		// 순서 매기기는 랭커가 한다. 자격 판정(위)과 나눠 둬야 순서를 바꿀 때 자격 규칙을
-		// 건드리지 않는다. 점수 구성도 함께 받아 추천 이유에 그대로 쓴다.
-		ScholarshipRanker.Score scored = ScholarshipRanker.score(
-				scholarship, conditions, matchCount, evaluableCount, matchProfile.interestIds(), dDay);
-		int score = scored.total();
+		ScholarshipRanker.Score scored = ScholarshipRanker.score(scholarship, assessment.rows(),
+				matchCount, evaluableCount, matchProfile.interestIds(), dDay);
 
-		List<String> reasons = evaluations.stream()
-				.filter(e -> e.result() == Result.MATCH && e.description() != null)
-				.map(Evaluation::description)
+		List<String> reasons = assessment.sourceVerified()
+				? describe(conditions, Result.MATCH, matchProfile) : List.of();
+		// 조건 대조에서 나온 사유가 우선이고, 점수 구성은 뒤에 붙인다.
+		if (!reasons.isEmpty() || assessment.status() != Status.INELIGIBLE) {
+			reasons = Stream.concat(reasons.stream(), scored.reasons().stream()).distinct().toList();
+		} else {
+			reasons = describe(conditions, Result.MISMATCH, matchProfile);
+		}
+		return new ScoredScholarship(scholarship, assessment, scored.total(), dDay, reasons);
+	}
+
+	/** 지원 가능한 공고에서는 공통 조건과 내가 충족한 전형만 본다. 다른 전형의 불일치는 나와 상관없다. */
+	private static boolean appliesToMe(JudgedCondition judged, EligibilityAssessment assessment) {
+		return judged.route() == null
+				|| assessment.decision().matchedRouteIds().contains(judged.route().routeId());
+	}
+
+	private static long countOf(List<JudgedCondition> conditions, Result result) {
+		return conditions.stream().filter(judged -> judged.judgement().result() == result).count();
+	}
+
+	private static List<String> describe(List<JudgedCondition> conditions, Result result, MatchProfile profile) {
+		return conditions.stream()
+				.filter(judged -> judged.judgement().result() == result)
+				.map(judged -> ConditionDescriber.describe(judged, profile))
+				.filter(java.util.Objects::nonNull)
+				.distinct()
 				.toList();
-		// 조건 대조에서 나온 사유가 우선이고, 점수 구성은 뒤에 붙인다. 사유가 하나도 없을 때
-		// "왜 추천됐는지" 가 빈칸으로 남지 않게 한다.
-		if (!reasons.isEmpty() || eligible) {
-			List<String> merged = new java.util.ArrayList<>(reasons);
-			scored.reasons().stream().filter(reason -> !merged.contains(reason)).forEach(merged::add);
-			reasons = List.copyOf(merged);
-		}
-		if (reasons.isEmpty() && !eligible) {
-			reasons = evaluations.stream()
-					.filter(e -> e.result() == Result.MISMATCH && e.description() != null)
-					.map(Evaluation::description)
-					.toList();
-		}
-		return new ScoredScholarship(scholarship, eligible, score, dDay, reasons, conditions);
 	}
 
 	/** 매칭에 쓰이는 프로필 필드(9개) 중 채워진 비율(%). 프로필 없으면 0. */
@@ -607,12 +523,20 @@ public class ScholarshipRecommendationService {
 		return (int) Math.round(100.0 * filled / fields.length);
 	}
 
-	private record ScoredScholarship(Scholarship scholarship, boolean eligible, int matchScore, Long dDay,
-			List<String> matchReasons, List<ScholarshipCondition> conditions) {
+	private record ScoredScholarship(Scholarship scholarship, EligibilityAssessment assessment, int matchScore,
+			Long dDay, List<String> matchReasons) {
+
+		Status status() {
+			return assessment.status();
+		}
+
+		boolean eligible() {
+			return status() == Status.ELIGIBLE;
+		}
 
 		ScholarshipCard toCard(String section, Set<Long> scrappedIds, Map<Long, String> posterUrls) {
 			return ScholarshipCard.of(section, scholarship, posterUrls.get(scholarship.getId()), matchScore,
-					matchReasons, eligible, scrappedIds.contains(scholarship.getId()));
+					matchReasons, status(), scrappedIds.contains(scholarship.getId()));
 		}
 	}
 }
