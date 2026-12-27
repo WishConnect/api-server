@@ -1091,8 +1091,16 @@ public class UnivNoticeLlmParser {
 		return normalizeForMatch(bodyText).contains(needle);
 	}
 
+	/** 모델은 원문의 둥근 따옴표를 곧은 따옴표로 바꿔 인용하곤 한다. {@code \p{Punct}} 는 곧은 것만 지운다. */
+	private static final String CURLY_QUOTES = "“”„‟‘’‚‛";
+
 	private static String normalizeForMatch(String value) {
-		return value.replaceAll("[\\s\\p{Punct}·~∼〜]", "");
+		return value.replaceAll("[\\s\\p{Punct}·~∼〜" + CURLY_QUOTES + "]", "");
+	}
+
+	/** 따옴표 모양만 통일한다. 글자 수는 바뀌지 않는다. */
+	static String straightenQuotes(String value) {
+		return value.replaceAll("[“”„‟]", "\"").replaceAll("[‘’‚‛]", "'");
 	}
 
 	/**
