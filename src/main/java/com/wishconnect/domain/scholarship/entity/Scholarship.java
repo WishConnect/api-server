@@ -462,6 +462,12 @@ public class Scholarship extends BaseEntity {
 		this.noRestrictionsEvidence = status == DataStatus.NO_RESTRICTIONS ? noRestrictionsEvidence : null;
 	}
 
+	/** 원문이 바뀌거나 조건을 지워 저장된 자격 정보를 더는 믿을 수 없을 때 처음 상태로 돌린다. */
+	public void resetEligibility(DataStatus status) {
+		changeTargetSchools(TargetSchoolScope.UNKNOWN, Set.of(), null);
+		changeEligibilityDataStatus(status, null);
+	}
+
 	/** 자격 정보 잠금을 켜거나 끈다. 끄면 다음 재파싱·동기화부터 다시 수집 값으로 덮인다. */
 	public void changeEligibilityLocked(boolean eligibilityLocked) {
 		this.eligibilityLocked = eligibilityLocked;
@@ -692,7 +698,10 @@ public class Scholarship extends BaseEntity {
 		}
 		this.contact = contact;
 		this.noticeKind = noticeKind;
-		this.combined = combined;
+		// 통합 공고 여부는 자격 판정을 막는 값이라 자격 잠금을 따른다.
+		if (!eligibilityLocked) {
+			this.combined = combined;
+		}
 		this.submissionMethod = submissionMethod;
 		this.submissionChannel = submissionChannel;
 		this.submissionEvidence = submissionEvidence;

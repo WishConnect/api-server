@@ -223,8 +223,7 @@ public class UnivNoticeLlmParsingService {
 
 				if (!dryRun) {
 					// 기존 값은 필드를 유형에 그대로 꽂아 만든 것이라 같은 조건이 두 번 들어가고
-					// "기타" 같은 값이 조건 행이 돼 있었다. 지우고 다시 채운다.
-					scholarshipConditionRepository.deleteByScholarship(scholarship);
+					// "기타" 같은 값이 조건 행이 돼 있었다. 지우고 다시 채운다(조건은 storeEligibility).
 					scholarshipDocumentRepository.deleteByScholarship(scholarship);
 					boolean seeElsewhere = SEE_HOMEPAGE.matcher(String.valueOf(raw.getRawJson())).find();
 					storeEligibility(scholarship, notice, body, title, seeElsewhere);
@@ -537,8 +536,7 @@ public class UnivNoticeLlmParsingService {
 					essay.level(), essay.evidence(), interview.level(), interview.evidence(),
 					kind, combined, submission.method(), submission.channel(), submission.evidence(), notice.contact());
 			assignSchool(existing, provider);
-			// 재파싱은 조건·서류를 다시 만든다. 옛 값이 남으면 새 파싱 결과와 섞인다.
-			scholarshipConditionRepository.deleteByScholarship(existing);
+			// 재파싱은 조건·서류를 다시 만든다. 옛 값이 남으면 새 파싱 결과와 섞인다. 조건은 storeEligibility 가 지운다.
 			scholarshipDocumentRepository.deleteByScholarship(existing);
 			return existing;
 		}
@@ -612,12 +610,17 @@ public class UnivNoticeLlmParsingService {
 	}
 
 	/**
-	 * 대상 학교와 조건을 저장하고 자격 데이터 상태를 정한다.
+	 * 대상 학교와 조건을 다시 만들고 자격 데이터 상태를 정한다. 관리자가 잠근 공고는 아무것도 바꾸지 않는다.
 	 *
 	 * @param incompleteSource 모델이 원문 전체를 보지 못했는지(본문 잘림, 이미지 대체 문구, 홈페이지 참고)
 	 */
 	private void storeEligibility(Scholarship scholarship, ParsedNotice notice, String bodyText, String title,
 			boolean incompleteSource) {
+		if (scholarship.isEligibilityLocked()) {
+			log.info("[UnivLlmParsing] 자격 정보 잠금 — 조건·대상 학교 갱신 건너뜀 scholarshipId={}", scholarship.getId());
+			return;
+		}
+		scholarshipConditionRepository.deleteByScholarship(scholarship);
 		TargetSchoolExtractor.Result target = TargetSchoolExtractor.extract(
 				notice, bodyText, title, scholarship.getPostingSchool(), schoolResolver);
 		scholarship.changeTargetSchools(target.scope(), target.schools(), target.evidence());

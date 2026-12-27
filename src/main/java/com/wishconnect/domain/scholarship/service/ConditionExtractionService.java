@@ -21,6 +21,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +38,8 @@ public class ConditionExtractionService {
 
 	private static final List<ConditionType> EXTRACTABLE_TYPES = List.of(
 			ConditionType.INCOME_CRITERIA, ConditionType.ACADEMIC_CRITERIA, ConditionType.GRADE_LEVEL);
+
+	private static final int BATCH_SIZE = 50;
 
 	private static final String SYSTEM_PROMPT = """
 			너는 한국 장학금 자격조건 텍스트에서 수치 기준을 추출하는 도구다.
@@ -56,7 +59,7 @@ public class ConditionExtractionService {
 	@Transactional
 	public ConditionExtractionResponse extract() {
 		var targets = scholarshipConditionRepository
-				.findTop50ByAutoExtractedFalseAndValueIntIsNullAndConditionTypeIn(EXTRACTABLE_TYPES);
+				.findExtractionTargets(EXTRACTABLE_TYPES, PageRequest.of(0, BATCH_SIZE));
 		if (targets.isEmpty()) {
 			return new ConditionExtractionResponse(0, 0, 0);
 		}
