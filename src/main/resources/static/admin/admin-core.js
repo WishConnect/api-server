@@ -183,7 +183,8 @@
 			SAVE: '저장 실패', STEP_ERROR: '단계 전체 실패', OTHER: '기타'},
 		anomaly: {
 			EMPTY_TITLE: '제목 없음', MISSING_PROVIDER: '기관 없음', DATE_REVERSED: '기간 역전',
-			OPEN_BUT_ENDED: '마감 지난 모집 중', MISSING_LINK: '링크 없음', MISSING_CONDITION: '조건 없음'
+			OPEN_BUT_ENDED: '마감 지난 모집 중', MISSING_LINK: '링크 없음', MISSING_CONDITION: '조건 없음',
+			TARGET_SCHOOL_UNKNOWN: '대상 학교 미확인', ELIGIBILITY_REVIEW_REQUIRED: '자격 조건 검토 필요'
 		},
 		/** 검수 대기(보류) 사유. 데이터 이상 코드는 anomaly 사전으로 읽는다. */
 		holdReason: {DEDUP_NOT_CHECKED: '중복 검사 전', DUPLICATE_PENDING: '중복 후보 판정 대기'},

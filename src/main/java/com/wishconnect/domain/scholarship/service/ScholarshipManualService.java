@@ -48,6 +48,8 @@ public class ScholarshipManualService {
 				Scholarship.MANUAL_SOURCE + ":" + UUID.randomUUID()
 		);
 		validatePeriod(scholarship.getApplicationStartAt(), scholarship.getApplicationEndAt());
+		// 이 요청에는 대상 학교가 없다. 통합 수정에서 지정할 때까지 공개하지 않는다.
+		scholarship.holdForReview();
 		Scholarship saved = scholarshipRepository.save(scholarship);
 		log.info("[Scholarship] 수기 등록 (scholarshipId={}, title={})", saved.getId(), saved.getTitle());
 		return ScholarshipManualResponse.from(saved);

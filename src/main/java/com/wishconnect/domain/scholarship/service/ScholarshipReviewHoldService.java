@@ -2,6 +2,7 @@ package com.wishconnect.domain.scholarship.service;
 
 import com.wishconnect.domain.scholarship.entity.MergeCandidateStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipMergeCandidateRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipRepository;
@@ -25,7 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  *   <li>일일 배치 끝 {@link #releaseCleared()}: 중복 검사를 마쳤고, 대기 중인 중복 후보가 없고, 데이터 이상이 없다.</li>
  *   <li>중복 후보 병합·반려 {@link #releaseIfClear(Long)}: 남는 쪽(반려면 양쪽)에 다른 문제가 없다.</li>
- *   <li>관리자 공개 {@link #publish(Long)}: 사람이 확인했으므로 조건 없이 푼다.</li>
+ *   <li>관리자 공개 {@link #publish(Long)}: 사람이 확인했으므로 푼다. 대상 학교를 모르면 막는다.</li>
  * </ul>
  * 이미 공개된 장학금은 이 서비스가 다시 숨기지 않는다. 사용자가 스크랩해 둔 공고가 사라지면 안 되기 때문이다.
  */
@@ -106,13 +107,19 @@ public class ScholarshipReviewHoldService {
 	public record PublishResult(Long scholarshipId, String title, boolean wasHeld, List<String> reasons) {
 	}
 
-	/** 관리자 공개. 남은 사유가 있어도 사람이 확인한 것으로 보고 푼다. */
+	/**
+	 * 관리자 공개. 다른 사유는 남아 있어도 사람이 확인한 것으로 보고 푼다.
+	 * 대상 학교를 모르면 다른 학교 학생에게 추천될 수 있어 막는다.
+	 */
 	@Transactional
 	public PublishResult publish(Long scholarshipId) {
 		Scholarship scholarship = scholarshipRepository.findById(scholarshipId)
 				.filter(found -> !found.isDeleted())
 				.orElseThrow(() -> new CustomException(ErrorCode.SCHOLARSHIP_NOT_FOUND));
 		boolean wasHeld = scholarship.isReviewHeld();
+		if (wasHeld && scholarship.getTargetSchoolScope() == TargetSchoolScope.UNKNOWN) {
+			throw new CustomException(ErrorCode.TARGET_SCHOOL_REQUIRED_TO_PUBLISH);
+		}
 		List<String> reasons = holdReasons(scholarship);
 		scholarship.releaseReviewHold();
 		if (wasHeld) {
