@@ -3,13 +3,17 @@ package com.wishconnect.domain.scholarship.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse;
+import com.wishconnect.domain.scholarship.eligibility.DefaultEligibilityEvaluator;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status;
+import com.wishconnect.domain.scholarship.eligibility.FakeConditionJudge;
+import com.wishconnect.domain.scholarship.eligibility.LegacyEligibilityCriteriaAssembler;
+import com.wishconnect.domain.scholarship.eligibility.ScholarshipEligibilityService;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
@@ -22,16 +26,20 @@ import com.wishconnect.domain.scholarship.repository.ScholarshipDocumentReposito
 import com.wishconnect.domain.scholarship.repository.ScholarshipRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipTimelineRepository;
 import com.wishconnect.domain.scholarship.repository.ScrapRepository;
+import com.wishconnect.domain.user.entity.UserProfile;
+import com.wishconnect.domain.user.repository.UserFamilyTypeRepository;
+import com.wishconnect.domain.user.repository.UserInterestRepository;
+import com.wishconnect.domain.user.repository.UserProfileRepository;
 import com.wishconnect.global.exception.CustomException;
 import com.wishconnect.global.exception.ErrorCode;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -65,8 +73,22 @@ class ScholarshipDetailServiceTest {
 	@Mock
 	private com.wishconnect.domain.common.service.ImageStorageService imageStorageService;
 
-	@InjectMocks
+	@Mock
+	private UserProfileRepository userProfileRepository;
+
 	private ScholarshipDetailService scholarshipDetailService;
+
+	@BeforeEach
+	void setUp() {
+		ScholarshipEligibilityService eligibilityService = new ScholarshipEligibilityService(
+				scholarshipConditionRepository, userProfileRepository, mock(UserFamilyTypeRepository.class),
+				mock(UserInterestRepository.class), new LegacyEligibilityCriteriaAssembler(),
+				new FakeConditionJudge(), new DefaultEligibilityEvaluator());
+		scholarshipDetailService = new ScholarshipDetailService(scholarshipRepository,
+				scholarshipConditionRepository, scholarshipDocumentRepository, scholarshipTimelineRepository,
+				scrapRepository, eligibilityService, scholarshipRecommendationService, imageRepository,
+				imageStorageService);
+	}
 
 	private Scholarship scholarship(long id) {
 		Scholarship scholarship = Scholarship.builder()
@@ -122,7 +144,10 @@ class ScholarshipDetailServiceTest {
         given(imageRepository.findRepresentative(
 				org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyLong()))
 				.willReturn(Optional.empty());
-		given(scholarshipRecommendationService.getMatchReasons(eq(USER_ID), any(), anyList()))
+		UserProfile profile = UserProfile.builder().build();
+		profile.completeOnboarding();
+		given(userProfileRepository.findByUserId(USER_ID)).willReturn(Optional.of(profile));
+		given(scholarshipRecommendationService.getMatchReasons(any(), any(), any()))
 				.willReturn(List.of("성적 기준 충족(평점 3.50)"));
 
 		ScholarshipDetailResponse detail = scholarshipDetailService.getDetail(USER_ID, 1L);
@@ -137,6 +162,8 @@ class ScholarshipDetailServiceTest {
 		assertThat(detail.selectionSchedule().get(0).status()).isEqualTo("CURRENT");
 		assertThat(detail.requiredDocuments()).extracting("name").containsExactly("자기소개서 1부");
 		assertThat(detail.matchReasons()).isNotEmpty();
+		assertThat(detail.eligibilityStatus()).isEqualTo(Status.NEEDS_VERIFICATION);
+		assertThat(detail.conditionChecks()).extracting("requirement").containsExactly("평점 3.0 이상");
 	}
 
 	@Test
@@ -184,7 +211,9 @@ class ScholarshipDetailServiceTest {
 		assertThat(detail.matchReasons()).isEmpty();
 		assertThat(detail.title()).isEqualTo("테스트 장학금");
 		verify(scrapRepository, never()).existsByUserIdAndScholarshipId(any(), any());
-		verify(scholarshipRecommendationService, never()).getMatchReasons(any(), any(), anyList());
+		verify(scholarshipRecommendationService, never()).getMatchReasons(any(), any(), any());
+		verify(userProfileRepository, never()).findByUserId(any());
+		assertThat(detail.eligibilityStatus()).isNull();
 	}
 
 	@Test
