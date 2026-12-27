@@ -293,8 +293,8 @@ class ScholarshipRecommendationServiceTest {
 		CuratedScholarshipResponse response = curate();
 
 		assertThat(idsOf(response.ineligibleScholarships())).doesNotContain(1L);
-		// 우대 불충족이 충족 비율에 반영돼 점수는 만점이 아니다.
-		assertThat(response.featured().get(0).matchScore()).isLessThan(100);
+		// 우대가 맞지 않으면 가점만 없다. 남는 점수는 마감일이 채워진 데 대한 8점뿐이다.
+		assertThat(response.featured().get(0).matchScore()).isEqualTo(8);
 	}
 
 	private UserInterest userInterest(long interestId) {

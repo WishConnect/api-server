@@ -467,16 +467,9 @@ public class ScholarshipRecommendationService {
 		List<JudgedCondition> conditions = assessment.judgedConditions().stream()
 				.filter(judged -> !eligible || appliesToMe(judged, assessment))
 				.toList();
-		long matchCount = countOf(conditions, Result.MATCH);
-		long evaluableCount = matchCount + countOf(conditions, Result.MISMATCH);
-		if (assessment.status() == Status.NEEDS_VERIFICATION) {
-			// 자격을 확인하지 못한 공고에 적합도 점수나 "자격이 맞습니다" 문구를 주지 않는다.
-			matchCount = 0;
-			evaluableCount = 0;
-		}
 		Long dDay = CuratedScholarshipResponse.calculateDday(scholarship.getApplicationEndAt());
-		ScholarshipRanker.Score scored = ScholarshipRanker.score(scholarship, assessment.rows(),
-				matchCount, evaluableCount, matchProfile.interestIds(), dDay);
+		ScholarshipRanker.Score scored = ScholarshipRanker.score(scholarship, assessment.criteria(),
+				assessment.decision(), dDay);
 
 		List<String> reasons = assessment.sourceVerified()
 				? describe(conditions, Result.MATCH, matchProfile) : List.of();
@@ -493,10 +486,6 @@ public class ScholarshipRecommendationService {
 	private static boolean appliesToMe(JudgedCondition judged, EligibilityAssessment assessment) {
 		return judged.route() == null
 				|| assessment.decision().matchedRouteIds().contains(judged.route().routeId());
-	}
-
-	private static long countOf(List<JudgedCondition> conditions, Result result) {
-		return conditions.stream().filter(judged -> judged.judgement().result() == result).count();
 	}
 
 	private static List<String> describe(List<JudgedCondition> conditions, Result result, MatchProfile profile) {
