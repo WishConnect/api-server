@@ -2,6 +2,8 @@ package com.wishconnect.domain.scholarship.eligibility;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.wishconnect.domain.common.repository.MajorRepository;
+import com.wishconnect.domain.common.repository.RegionRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.wishconnect.domain.user.repository.UserFamilyTypeRepository;
 import com.wishconnect.domain.user.repository.UserInterestRepository;
@@ -31,13 +33,14 @@ class EligibilityWiringTest {
 			.withBean(ScholarshipConditionRepository.class, () -> Mockito.mock(ScholarshipConditionRepository.class))
 			.withBean(UserProfileRepository.class, () -> Mockito.mock(UserProfileRepository.class))
 			.withBean(UserFamilyTypeRepository.class, () -> Mockito.mock(UserFamilyTypeRepository.class))
-			.withBean(UserInterestRepository.class, () -> Mockito.mock(UserInterestRepository.class));
+			.withBean(UserInterestRepository.class, () -> Mockito.mock(UserInterestRepository.class))
+			.withBean(MajorRepository.class, () -> Mockito.mock(MajorRepository.class))
+			.withBean(RegionRepository.class, () -> Mockito.mock(RegionRepository.class));
 
 	@Test
 	@DisplayName("단계마다 구현 빈이 정확히 하나이고 판정 서비스가 뜬다")
 	void startsWithExactlyOneImplementationEach() {
-		// ConditionJudge 의 실제 구현이 머지되면 빈이 둘이 되어 이 테스트가 실패한다. 그때 아래 withBean 만 지운다.
-		runner.withBean(ConditionJudge.class, FakeConditionJudge::new).run(context -> assertThat(context)
+		runner.run(context -> assertThat(context)
 				.hasNotFailed()
 				.hasSingleBean(EligibilityCriteriaAssembler.class)
 				.hasSingleBean(ConditionJudge.class)
@@ -48,8 +51,7 @@ class EligibilityWiringTest {
 	@Test
 	@DisplayName("같은 단계의 구현 빈이 둘이면 뜨지 않는다")
 	void failsWithTwoImplementations() {
-		runner.withBean("firstJudge", ConditionJudge.class, FakeConditionJudge::new)
-				.withBean("secondJudge", ConditionJudge.class, FakeConditionJudge::new)
+		runner.withBean("anotherJudge", ConditionJudge.class, () -> Mockito.mock(ConditionJudge.class))
 				.run(context -> assertThat(context).hasFailed());
 	}
 }

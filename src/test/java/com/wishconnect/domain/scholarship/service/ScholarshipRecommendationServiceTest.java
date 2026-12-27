@@ -27,9 +27,9 @@ import com.wishconnect.domain.scholarship.eligibility.DefaultEligibilityEvaluato
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Evidence;
-import com.wishconnect.domain.scholarship.eligibility.FakeConditionJudge;
 import com.wishconnect.domain.scholarship.eligibility.LegacyEligibilityCriteriaAssembler;
 import com.wishconnect.domain.scholarship.eligibility.ScholarshipEligibilityService;
+import com.wishconnect.domain.scholarship.eligibility.TestConditionJudge;
 import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
 import com.wishconnect.domain.scholarship.entity.ConditionRef;
@@ -120,7 +120,7 @@ class ScholarshipRecommendationServiceTest {
 		ScholarshipEligibilityService eligibilityService = new ScholarshipEligibilityService(
 				scholarshipConditionRepository, userProfileRepository, userFamilyTypeRepository,
 				userInterestRepository, ScholarshipRecommendationServiceTest::assembleAsVerified,
-				new FakeConditionJudge(), new DefaultEligibilityEvaluator());
+				TestConditionJudge.create(), new DefaultEligibilityEvaluator());
 		scholarshipRecommendationService = new ScholarshipRecommendationService(scholarshipRepository,
 				essayRepository, insightRepository, eligibilityService, userRepository, scrapRepository,
 				imageRepository, imageStorageService, eligibilityGate);
