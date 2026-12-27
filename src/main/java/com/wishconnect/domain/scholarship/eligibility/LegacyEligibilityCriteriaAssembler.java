@@ -31,7 +31,6 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import org.springframework.stereotype.Component;
 
 /**
  * 원문을 검증하지 않은 기존 조건 행을 계약 v1 형식으로 옮긴다. 결과는 언제나 {@code UNVERIFIED} 다.
@@ -42,8 +41,9 @@ import org.springframework.stereotype.Component;
  *
  * <p>지역·대학·특수 자격·추천 조건은 항상 {@code Manual} 이다. 참조를 해석할 때 실패한 라벨이 버려져
  * 저장된 참조가 원문의 전체 대상인지 알 수 없고, 거주 주체·기간도 남아 있지 않다.
+ *
+ * <p>스프링 빈이 아니다. {@link StoredEligibilityCriteriaAssembler} 가 옛 형식의 행에만 쓴다.
  */
-@Component
 public class LegacyEligibilityCriteriaAssembler implements EligibilityCriteriaAssembler {
 
 	private static final Criterion UNVERIFIED = new Manual(ManualReason.SOURCE_UNVERIFIED);

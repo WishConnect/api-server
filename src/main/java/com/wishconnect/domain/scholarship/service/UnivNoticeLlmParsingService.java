@@ -631,6 +631,8 @@ public class UnivNoticeLlmParsingService {
 				|| Boolean.TRUE.equals(notice.combined())
 				|| target.scope() == TargetSchoolScope.UNKNOWN
 				|| parser.hasDroppedConditions(notice, bodyText)
+				|| TargetSchoolExtractor.hasUnstoredLimit(target, conditions.stream()
+						.map(ScholarshipCondition::getConditionType).collect(java.util.stream.Collectors.toSet()))
 				|| ELIGIBILITY_IN_ATTACHMENT.matcher(bodyText).find();
 		boolean limited = target.scope() != TargetSchoolScope.NATIONWIDE
 				|| conditions.stream().anyMatch(condition -> condition.getNecessity() == ConditionNecessity.REQUIRED);

@@ -90,7 +90,7 @@ class SchoolResolverTest {
 	@Test
 	@DisplayName("마스터가 캠퍼스를 따로 가진 학교만 캠퍼스 표기를 푼다")
 	void campusNotation() {
-		Region seoul = Region.builder().name("서울").build();
+		Region seoul = Region.builder().name("서울특별시").build();
 		School main = School.builder().name("건국대학교").region(seoul).build();
 		School glocal = School.builder().name("건국대학교(글로컬)").build();
 		School kyunghee = School.builder().name("경희대학교").region(seoul).build();

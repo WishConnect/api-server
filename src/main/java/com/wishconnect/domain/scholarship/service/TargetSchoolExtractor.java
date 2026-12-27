@@ -3,6 +3,7 @@ package com.wishconnect.domain.scholarship.service;
 import com.wishconnect.domain.common.entity.School;
 import com.wishconnect.domain.common.service.SchoolResolver;
 import com.wishconnect.domain.scholarship.dto.ParsedNotice;
+import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.util.ConditionCriterionParser;
 import com.wishconnect.domain.scholarship.util.UnivNoticeLlmParser;
@@ -11,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -52,6 +54,10 @@ final class TargetSchoolExtractor {
 	private static final Pattern KOSAF_SCHOOL_KIND = Pattern.compile("(?m)^대학 구분 : .*$");
 	private static final Pattern OUTSIDE_FUNDER = Pattern.compile("재단|장학회");
 
+	private static final Pattern DEPARTMENT = Pattern.compile("[가-힣]{2,}(?:학과|학부|전공|계열)");
+	private static final Pattern GRADE = Pattern.compile("\\d ?학년(?!도)|신입생|\\d ?학기 ?(?:이상|이하|이내)");
+	private static final Pattern GRADUATE = Pattern.compile("대학원|학부생|석사|박사");
+
 	private TargetSchoolExtractor() {
 	}
 
@@ -64,7 +70,8 @@ final class TargetSchoolExtractor {
 				: notice.targetSchoolEvidence().replaceAll("\\s+", " ").trim();
 		// 공공데이터 "대학구분"(4년제 등)은 학교 종류일 뿐 어느 대학인지의 근거가 아니다.
 		String source = KOSAF_SCHOOL_KIND.matcher(body).replaceAll("") + "\n" + (title == null ? "" : title);
-		if (!UnivNoticeLlmParser.isEvidenceGrounded(evidence, source)
+		// 통합 공고의 학교 문구는 여러 장학금 중 하나의 조건일 수 있다.
+		if (Boolean.TRUE.equals(notice.combined()) || !UnivNoticeLlmParser.isEvidenceGrounded(evidence, source)
 				|| ConditionCriterionParser.isCutFromAlternative(evidence, source)) {
 			return Result.UNKNOWN;
 		}
@@ -82,6 +89,15 @@ final class TargetSchoolExtractor {
 					&& !SCHOOL_NAME.matcher(evidence).find() && !NOT_A_LIMIT.matcher(evidence).find()
 					? new Result(scope, List.of(), evidence) : Result.UNKNOWN;
 		};
+	}
+
+	/** 대상 학교 문장에 학과·학년도 적혀 있는데 그 조건이 따로 저장되지 않았는지. */
+	static boolean hasUnstoredLimit(Result target, Set<ConditionType> storedTypes) {
+		String evidence = target.evidence() == null ? "" : target.evidence();
+		return (DEPARTMENT.matcher(evidence).find() && !storedTypes.contains(ConditionType.MAJOR_FIELD))
+				|| (GRADE.matcher(evidence).find() && !storedTypes.contains(ConditionType.GRADE_LEVEL))
+				|| (GRADUATE.matcher(evidence).find() && !storedTypes.contains(ConditionType.UNIVERSITY_TYPE)
+						&& !storedTypes.contains(ConditionType.GRADE_LEVEL));
 	}
 
 	private static boolean isPartial(String evidence) {
