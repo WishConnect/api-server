@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.wishconnect.domain.application.entity.EssayStatus;
 import com.wishconnect.domain.application.repository.EssayRepository;
@@ -18,11 +20,13 @@ import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.repository.ScholarshipRepository;
 import com.wishconnect.domain.scholarship.repository.ScrapRepository;
 import com.wishconnect.global.exception.CustomException;
+import com.wishconnect.support.JpqlValidator;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -106,6 +110,12 @@ class ScholarshipRecheckServiceTest {
 		assertThat(result.reviewRequiredCount()).isEqualTo(9);
 		assertThat(result.items().getContent().get(0).issues())
 				.containsExactly("TARGET_SCHOOL_UNKNOWN", "ELIGIBILITY_REVIEW_REQUIRED");
+		// 목 저장소는 속성 이름이 틀려도 통과하므로 조회 조건을 실제 엔티티 정보로 해석해 본다.
+		ArgumentCaptor<Specification<Scholarship>> specs = ArgumentCaptor.forClass(Specification.class);
+		verify(scholarshipRepository, times(2)).count(specs.capture());
+		try (JpqlValidator validator = new JpqlValidator()) {
+			specs.getAllValues().forEach(spec -> validator.validate(Scholarship.class, spec));
+		}
 		assertThatThrownBy(() -> service.list("OTHER", true, 0, 20)).isInstanceOf(CustomException.class);
 	}
 }
