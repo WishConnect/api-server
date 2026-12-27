@@ -124,8 +124,9 @@ public class AdminAuditRestoreService {
 			JsonNode loggedValue = logged == null ? NullNode.getInstance()
 					: ScholarshipChangeFields.value(kind, logged, field);
 			JsonNode currentValue = ScholarshipChangeFields.value(kind, current, field);
-			boolean differs = !recordedValue.equals(currentValue);
-			boolean changedSince = logged != null && !loggedValue.equals(currentValue);
+			boolean differs = !ScholarshipChangeFields.same(field, recordedValue, currentValue);
+			boolean changedSince = logged != null
+					&& !ScholarshipChangeFields.same(field, loggedValue, currentValue);
 			anyChangedSince |= changedSince;
 			boolean status = ScholarshipChangeFields.RECRUITMENT_STATUS.equals(field);
 			fields.add(new AuditRestorePreviewResponse.FieldPreview(field, ScholarshipChangeFields.label(field),

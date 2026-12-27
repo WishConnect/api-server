@@ -159,8 +159,11 @@ public class ScholarshipManualAggregateStore {
 			List<AdminScholarshipDetailResponse.ConditionData> conditions) {
 		Scholarship scholarship = scholarshipRepository.findById(scholarshipId)
 				.orElseThrow(() -> new CustomException(ErrorCode.SCHOLARSHIP_NOT_FOUND));
+		ScholarshipEligibilityEditor.Before before = eligibilityEditor.before(scholarship,
+				scholarshipConditionRepository.findAllByScholarshipId(scholarshipId));
 		scholarshipConditionRepository.deleteByScholarship(scholarship);
 		scholarshipConditionRepository.flush();
+		List<ScholarshipCondition> saved = new ArrayList<>();
 		for (AdminScholarshipDetailResponse.ConditionData data : safe(conditions)) {
 			ScholarshipCondition condition = ScholarshipCondition.builder()
 					.scholarship(scholarship)
@@ -172,7 +175,7 @@ public class ScholarshipManualAggregateStore {
 					.valueString(data.valueString())
 					.autoExtracted(data.autoExtracted())
 					.build();
-			Set<ConditionRef> refs = new java.util.LinkedHashSet<>();
+			Set<ConditionRef> refs = new LinkedHashSet<>();
 			for (AdminScholarshipDetailResponse.RefData ref : safe(data.refs())) {
 				if (ref.refId() != null) {
 					refs.add(ConditionRef.ofId(ref.refId()));
@@ -181,9 +184,27 @@ public class ScholarshipManualAggregateStore {
 				}
 			}
 			condition.applyRefs(refs);
+			eligibilityEditor.restoreCriterion(condition, data.criterion(), before);
 			scholarshipConditionRepository.save(condition);
+			saved.add(condition);
 		}
+		eligibilityEditor.restore(scholarship, null, null, null, before, saved);
 		return safe(conditions).size();
+	}
+
+	/**
+	 * 감사 로그 복구: 대상 학교·검수 상태·잠금. 고르지 않았거나 기록에 없는 항목은 null 로 넘긴다.
+	 * 조건을 함께 되돌릴 때는 조건을 먼저 바꾼 뒤 부른다 — 상태를 지금 조건에 맞춰 확인하기 때문이다.
+	 */
+	@Transactional
+	public void restoreEligibilityFromSnapshot(Long scholarshipId,
+			AdminScholarshipDetailResponse.TargetSchoolData targetSchool,
+			AdminScholarshipDetailResponse.EligibilityStatusData status, Boolean locked) {
+		Scholarship scholarship = scholarshipRepository.findById(scholarshipId)
+				.orElseThrow(() -> new CustomException(ErrorCode.SCHOLARSHIP_NOT_FOUND));
+		List<ScholarshipCondition> current = scholarshipConditionRepository.findAllByScholarshipId(scholarshipId);
+		eligibilityEditor.restore(scholarship, targetSchool, status, locked,
+				eligibilityEditor.before(scholarship, current), current);
 	}
 
 	/** 감사 로그 복구: 제출 서류 목록을 기록 시점 값으로 바꾼다. */

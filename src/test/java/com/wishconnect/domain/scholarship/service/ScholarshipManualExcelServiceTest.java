@@ -1,5 +1,11 @@
 package com.wishconnect.domain.scholarship.service;
 
+import java.util.List;
+import com.wishconnect.global.exception.ErrorCode;
+import com.wishconnect.global.exception.CustomException;
+import com.wishconnect.domain.scholarship.entity.ConditionOperator;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Metric;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -73,6 +79,54 @@ class ScholarshipManualExcelServiceTest {
 		// 엑셀은 일정 시트가 없다. timeline=null 이라 서버는 일정을 건드리지 않는다(빈 목록이면 지운다).
 		assertThat(request.timeline()).isNull();
 		assertThat(request.periodLocked()).isNull();
+	}
+
+	@Test
+	@DisplayName("단위 칸을 채우면 저장 규약으로 바꾸고, 단위가 없는 옛 양식의 수치는 단위 미확인으로 둔다")
+	void readsUnits() throws Exception {
+		service.importFile(workbook("GTE", "3.5", "평점"), false);
+		service.importFile(workbook("EQ", "2", "학년"), false);
+		service.importFile(workbook("GTE", "350", null), false);
+
+		ArgumentCaptor<ScholarshipManualFullRequest> captor =
+				ArgumentCaptor.forClass(ScholarshipManualFullRequest.class);
+		verify(aggregateService, org.mockito.Mockito.times(3)).create(captor.capture());
+		List<ScholarshipManualFullRequest.Condition> rows = captor.getAllValues().stream()
+				.map(request -> request.conditions().get(0)).toList();
+		assertThat(rows.get(0).valueInt()).isEqualTo(350);
+		assertThat(rows.get(0).criterion().metric()).isEqualTo(Metric.GPA);
+		assertThat(rows.get(0).criterion().gpaScale()).isNull();
+		assertThat(rows.get(1).operator()).isEqualTo(ConditionOperator.BETWEEN);
+		assertThat(rows.get(1).valueInt()).isEqualTo(3);
+		assertThat(rows.get(1).valueIntMax()).isEqualTo(4);
+		assertThat(rows.get(2).valueInt()).isEqualTo(350);
+		assertThat(rows.get(2).criterion()).isNull();
+	}
+
+	@Test
+	@DisplayName("조건 유형과 맞지 않는 단위는 미리보기에서도 오류로 알린다")
+	void rejectsWrongUnit() {
+		assertThatThrownBy(() -> service.importFile(workbook("GTE", "3", "지원구간"), true))
+				.isInstanceOf(CustomException.class)
+				.extracting("errorCode").isEqualTo(ErrorCode.CONDITION_CRITERION_INVALID);
+	}
+
+	/** 조건 시트의 첫 행만 수치 조건으로 바꾼다. 학년 단위면 학년 조건, 그 밖에는 성적 조건. */
+	private MockMultipartFile workbook(String operator, String value, String unit) throws Exception {
+		try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(workbook().getBytes()));
+				ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+			Row row = workbook.getSheet("조건").getRow(1);
+			row.getCell(1).setCellValue("학년".equals(unit) ? "GRADE_LEVEL" : "ACADEMIC_CRITERIA");
+			row.getCell(3).setCellValue(operator);
+			row.getCell(4).setCellValue("원문");
+			row.createCell(5).setCellValue(Double.parseDouble(value));
+			row.removeCell(row.getCell(7));
+			if (unit != null) {
+				row.createCell(8).setCellValue(unit);
+			}
+			workbook.write(output);
+			return new MockMultipartFile("file", "manual.xlsx", null, output.toByteArray());
+		}
 	}
 
 	private MockMultipartFile workbook() throws Exception {

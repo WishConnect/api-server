@@ -2,6 +2,9 @@ package com.wishconnect.domain.scholarship.service;
 
 import com.wishconnect.domain.common.entity.School;
 import com.wishconnect.domain.common.repository.SchoolRepository;
+import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.ConditionData;
+import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.EligibilityStatusData;
+import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.TargetSchoolData;
 import com.wishconnect.domain.scholarship.dto.ConditionCriterionData;
 import com.wishconnect.domain.scholarship.dto.ConditionFieldErrorResponse;
 import com.wishconnect.domain.scholarship.dto.EligibilityReviewBlockedResponse;
@@ -514,6 +517,51 @@ class ScholarshipManualAggregateStoreTest {
 		store.create(edit(List.of(), eligibility(TargetSchoolScope.SPECIFIC, List.of(1L), "건국대", null, null, null)));
 
 		assertThat(captor.getAllValues()).extracting(Scholarship::isReviewHeld).containsExactly(true, false);
+	}
+
+	@Test
+	@DisplayName("감사 기록 복구: 새 기록은 학교·단위·상태·잠금을 모두 되살린다")
+	void restoresRecordedEligibility() {
+		Scholarship existing = reviewed(410L);
+		TargetSchoolData school = TargetSchoolData.of(existing);
+		List<ConditionData> recorded = List.of(recordedGpa(GPA_BASIS));
+		existing.resetEligibility(DataStatus.UNVERIFIED);
+		given(schoolRepository.findAllById(any())).willReturn(List.of(KONKUK));
+
+		store.replaceConditionsFromSnapshot(410L, recorded);
+		ArgumentCaptor<ScholarshipCondition> saved = ArgumentCaptor.forClass(ScholarshipCondition.class);
+		verify(scholarshipConditionRepository).save(saved.capture());
+		given(scholarshipConditionRepository.findAllByScholarshipId(410L)).willReturn(saved.getAllValues());
+		store.restoreEligibilityFromSnapshot(410L, school,
+				new EligibilityStatusData(DataStatus.EXTRACTED, null), true);
+
+		assertThat(ConditionCriterionData.of(saved.getValue())).isEqualTo(GPA_BASIS);
+		assertThat(existing.getTargetSchools()).containsExactly(KONKUK);
+		assertThat(existing.getTargetSchoolEvidence()).isEqualTo("건국대학교 재학생");
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
+		assertThat(existing.isEligibilityLocked()).isTrue();
+	}
+
+	@Test
+	@DisplayName("감사 기록 복구: 단위가 없던 옛 기록은 내용이 같은 조건만 단위를 이어받고 학교는 유지한다")
+	void restoresOldRecordWithoutLosingCurrentUnits() {
+		Scholarship existing = reviewed(411L);
+		ConditionData other = new ConditionData(1L, "ACADEMIC_CRITERIA", "GTE", "REQUIRED", 80, null,
+				"백분위 80 이상", true, List.of(), null);
+
+		store.replaceConditionsFromSnapshot(411L, List.of(recordedGpa(null), other));
+
+		ArgumentCaptor<ScholarshipCondition> saved = ArgumentCaptor.forClass(ScholarshipCondition.class);
+		verify(scholarshipConditionRepository, times(2)).save(saved.capture());
+		assertThat(saved.getAllValues()).extracting(ConditionCriterionData::of)
+				.containsExactly(GPA_BASIS, ConditionCriterionData.UNKNOWN);
+		assertThat(existing.getTargetSchools()).containsExactly(KONKUK);
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.UNVERIFIED);
+	}
+
+	private static ConditionData recordedGpa(ConditionCriterionData criterion) {
+		return new ConditionData(1L, "ACADEMIC_CRITERIA", "GTE", "REQUIRED", 300, null,
+				"직전 학기 평점 3.0 이상", true, List.of(), criterion);
 	}
 
 	private static final School KONKUK = school(1L, "건국대학교");
