@@ -1,0 +1,99 @@
+package com.wishconnect.domain.scholarship.eligibility;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.wishconnect.domain.application.repository.EssayRepository;
+import com.wishconnect.domain.common.repository.ImageRepository;
+import com.wishconnect.domain.common.service.ImageStorageService;
+import com.wishconnect.domain.insight.repository.InsightRepository;
+import com.wishconnect.domain.scholarship.dto.CalendarScope;
+import com.wishconnect.domain.scholarship.dto.CuratedScholarshipResponse;
+import com.wishconnect.domain.scholarship.dto.CuratedSort;
+import com.wishconnect.domain.scholarship.dto.HomeSummaryResponse;
+import com.wishconnect.domain.scholarship.dto.ScholarshipCalendarResponse;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.Notice;
+import com.wishconnect.domain.scholarship.entity.Scholarship;
+import com.wishconnect.domain.scholarship.repository.ScholarshipConditionRepository;
+import com.wishconnect.domain.scholarship.repository.ScholarshipRepository;
+import com.wishconnect.domain.scholarship.repository.ScrapRepository;
+import com.wishconnect.domain.scholarship.service.ScholarshipCalendarService;
+import com.wishconnect.domain.scholarship.service.ScholarshipEligibilityGate;
+import com.wishconnect.domain.scholarship.service.ScholarshipRecommendationService;
+import com.wishconnect.domain.scholarship.service.ScholarshipRecommendationService.ConditionJudgement;
+import com.wishconnect.domain.user.entity.Interest;
+import com.wishconnect.domain.user.entity.UserInterest;
+import com.wishconnect.domain.user.entity.UserProfile;
+import com.wishconnect.domain.user.repository.UserFamilyTypeRepository;
+import com.wishconnect.domain.user.repository.UserInterestRepository;
+import com.wishconnect.domain.user.repository.UserProfileRepository;
+import com.wishconnect.domain.user.repository.UserRepository;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+/** 저장소만 목으로 두고 관문·조건 평가기·랭커·달력은 실제 코드를 연결한 추천 흐름. */
+final class RecommendationHarness {
+
+	private static final UUID USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+
+	private final ScholarshipRepository scholarshipRepository = mock(ScholarshipRepository.class);
+	private final ScholarshipConditionRepository conditionRepository = mock(ScholarshipConditionRepository.class);
+	private final UserProfileRepository profileRepository = mock(UserProfileRepository.class);
+	private final UserInterestRepository interestRepository = mock(UserInterestRepository.class);
+	private final ScrapRepository scrapRepository = mock(ScrapRepository.class);
+	private final ScholarshipRecommendationService recommendationService = new ScholarshipRecommendationService(
+			scholarshipRepository, mock(EssayRepository.class), mock(InsightRepository.class),
+			conditionRepository, profileRepository, mock(UserFamilyTypeRepository.class), interestRepository,
+			mock(UserRepository.class), scrapRepository, mock(ImageRepository.class),
+			mock(ImageStorageService.class), new ScholarshipEligibilityGate());
+	private final ScholarshipCalendarService calendarService = new ScholarshipCalendarService(
+			scholarshipRepository, scrapRepository, recommendationService);
+
+	private RecommendationHarness(UserProfile profile, List<Notice> notices) {
+		List<Scholarship> scholarships = notices.stream().map(Notice::scholarship).toList();
+		when(profileRepository.findByUserId(USER_ID)).thenReturn(Optional.ofNullable(profile));
+		when(scholarshipRepository.findAllOpenForRecommendation(anyCollection(), any())).thenReturn(scholarships);
+		when(scholarshipRepository.findScheduledBetween(any(), any())).thenReturn(scholarships);
+		when(conditionRepository.findAllByScholarshipIn(scholarships))
+				.thenReturn(EligibilityFixtures.allConditions(notices));
+	}
+
+	static RecommendationHarness onboarded(UserProfile profile, Notice... notices) {
+		profile.completeOnboarding();
+		return new RecommendationHarness(profile, List.of(notices));
+	}
+
+	/** @param profile 온보딩을 끝내지 않은 프로필. 프로필이 아예 없으면 null */
+	static RecommendationHarness notOnboarded(UserProfile profile, Notice... notices) {
+		return new RecommendationHarness(profile, List.of(notices));
+	}
+
+	RecommendationHarness withInterest(long interestId) {
+		UserInterest interest = UserInterest.builder()
+				.interest(Interest.builder().id(interestId).name("등록금 지원").build()).build();
+		when(interestRepository.findAllByUserProfile_User_Id(USER_ID)).thenReturn(List.of(interest));
+		return this;
+	}
+
+	CuratedScholarshipResponse curate() {
+		return recommendationService.getCuratedScholarships(USER_ID, CuratedSort.DEADLINE, 1, 10);
+	}
+
+	HomeSummaryResponse home() {
+		return recommendationService.getHomeSummary(USER_ID);
+	}
+
+	/** 공고 마감일이 있는 달의 맞춤 달력. */
+	ScholarshipCalendarResponse matchedCalendar(Notice notice) {
+		LocalDateTime endAt = notice.scholarship().getApplicationEndAt();
+		return calendarService.getCalendar(USER_ID, endAt.getYear(), endAt.getMonthValue(), CalendarScope.MATCHED);
+	}
+
+	List<ConditionJudgement> judge(Notice notice) {
+		return recommendationService.judgeConditions(USER_ID, notice.conditions());
+	}
+}
