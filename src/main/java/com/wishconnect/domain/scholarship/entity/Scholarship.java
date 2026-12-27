@@ -879,6 +879,13 @@ public class Scholarship extends BaseEntity {
 		return deletedAt == null && reviewHeldAt == null;
 	}
 
+	/** 검수 대기로 두어 사용자에게 숨긴다. 이미 대기 중이면 시작 시각을 유지한다. */
+	public void holdForReview() {
+		if (this.reviewHeldAt == null) {
+			this.reviewHeldAt = LocalDateTime.now();
+		}
+	}
+
 	/** 검수 대기를 풀어 공개한다. 이미 공개된 건은 그대로 둔다. */
 	public void releaseReviewHold() {
 		this.reviewHeldAt = null;

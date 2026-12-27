@@ -181,6 +181,8 @@ public enum ErrorCode {
 	// 관리자 콘솔 — 장학금 내리기·복원
 	DELETE_REASON_REQUIRED(HttpStatus.BAD_REQUEST, "내리는 사유를 입력해주세요."),
 	SCHOLARSHIP_ALREADY_DELETED(HttpStatus.CONFLICT, "이미 내린 장학금입니다."),
+	TARGET_SCHOOL_REQUIRED_TO_PUBLISH(HttpStatus.CONFLICT,
+			"대상 학교를 확인하지 않아 공개할 수 없습니다. 통합 수정에서 대상 학교를 먼저 지정해주세요."),
 	SCHOLARSHIP_NOT_DELETED(HttpStatus.CONFLICT, "내려진 장학금이 아닙니다."),
 	SCHOLARSHIP_MERGED_CANNOT_RESTORE(HttpStatus.CONFLICT,
 			"병합으로 내린 장학금은 복원할 수 없습니다. 사용자 데이터는 남긴 쪽 장학금으로 옮겨졌습니다."),
