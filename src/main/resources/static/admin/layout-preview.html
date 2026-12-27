@@ -22,6 +22,7 @@
 			<button type="button" data-page="intake"><span class="ico">◫</span>신규 수집<span class="count" data-count="intake" title="파싱 대기 원문 수"></span></button>
 			<button type="button" data-page="failures"><span class="ico">↻</span>실패 재처리<span class="count" data-count="failures" title="재처리 대기 원문 수"></span></button>
 			<button type="button" data-page="anomaly"><span class="ico">△</span>데이터 이상<span class="count" data-count="anomaly" title="탐지된 이상 장학금 수"></span></button>
+			<button type="button" data-page="recheck"><span class="ico">◎</span>공개 공고 재점검</button>
 		</nav>
 		<div class="nav-label">장학금 관리</div>
 		<nav class="nav">
@@ -183,7 +184,7 @@
 				<div class="page-head">
 					<div>
 						<h1>데이터 이상</h1>
-						<p class="page-desc">규칙으로 찾아낸 의심 장학금입니다: 제목 없음, 기관 없음, 기간 역전, 마감 지난 모집 중, 모집 중인데 링크·조건 없음.</p>
+						<p class="page-desc">규칙으로 찾아낸 의심 장학금입니다: 제목 없음, 기관 없음, 기간 역전, 마감 지난 모집 중, 모집 중인데 링크·조건 없음, 검수 대기 중인데 대상 학교 미확인·자격 조건 검토 필요.</p>
 						<p class="page-desc">사용자에게 잘못 보이는 항목(마감 지난 모집 중, 기간 역전)부터 고치세요. [상세·수정]을 누르면 전체 장학금 화면에서 바로 수정할 수 있습니다.</p>
 					</div>
 					<div class="page-actions"><button type="button" class="btn" id="refreshAnomalies">새로고침</button></div>
@@ -203,6 +204,32 @@
 						</table>
 					</div>
 					<div class="pager" id="anomalyPager"></div>
+				</div>
+			</section>
+
+			<section class="page" id="recheck">
+				<div class="page-head">
+					<div>
+						<h1>공개 공고 재점검</h1>
+						<p class="page-desc">이미 공개된 공고 중 대상 학교를 모르거나 자격 검수를 마치지 않은 것입니다. 자동으로 숨기지 않습니다.</p>
+						<p class="page-desc">먼저 [통합 수정]에서 대상 학교와 조건을 확인하세요. 당장 확인하기 어려운 공고만 골라 검수 대기로 돌리세요.</p>
+						<div class="badges" id="recheckCounts"></div>
+					</div>
+					<div class="page-actions"><button type="button" class="btn" id="refreshRecheck">새로고침</button>
+						<button type="button" class="btn btn-danger-ghost" id="holdRecheck" disabled>선택 검수 대기 미리보기</button></div>
+				</div>
+				<div class="toolbar">
+					<select id="recheckIssue" aria-label="재점검 사유"><option value="TARGET_SCHOOL_UNKNOWN">대상 학교 미확인</option><option value="ELIGIBILITY_REVIEW_REQUIRED">검수 완료 전</option></select>
+					<label class="check"><input id="recheckActiveOnly" type="checkbox" checked> 모집 중만 <i class="tip" tabindex="0" data-tip="추천에 나올 수 있는 공고만 봅니다. 끄면 마감된 공고도 보입니다.">?</i></label>
+				</div>
+				<div class="card">
+					<div class="table-wrap tall">
+						<table>
+							<thead><tr><th class="check-col"><input type="checkbox" id="recheckCheckAll" aria-label="이 페이지 모두 선택"></th><th>장학금</th><th>모집 상태</th><th>대상 학교</th><th>자격 상태</th><th>스크랩</th><th>미완료 자소서</th><th>작업</th></tr></thead>
+							<tbody id="recheckRows"></tbody>
+						</table>
+					</div>
+					<div class="pager" id="recheckPager"></div>
 				</div>
 			</section>
 
@@ -412,6 +439,7 @@
 					<div class="card-head"><h2>장학금 통합 수기 등록</h2><span class="meta"><span class="req">*</span> 필수</span></div>
 					<form class="card-body" id="manualForm" novalidate>
 						<div class="form-grid" id="manualFields"></div>
+						<div class="sub-form" data-eligibility-slot></div>
 						<div class="sub-form"><div class="sub-form-head"><h3>지원 조건 <i class="tip" tabindex="0" data-tip="필수 자격은 맞지 않으면 추천에서 빠지고, 우대는 점수만 올립니다. '조건 원문'은 공고 문장을 그대로 적습니다.">?</i></h3><button type="button" class="btn btn-sm" id="manualAddCondition">조건 추가</button></div><div class="edit-list" id="manualConditions"></div></div>
 						<div class="sub-form"><div class="sub-form-head"><h3>제출서류</h3><button type="button" class="btn btn-sm" id="manualAddDocument">서류 추가</button></div><div class="edit-list" id="manualDocuments"></div></div>
 						<div class="form-actions"><button type="button" class="btn" id="manualReset">입력 지우기</button><button type="submit" class="btn btn-primary" id="manualSubmit">전체 정보 등록</button></div>
@@ -420,7 +448,7 @@
 				<div class="card">
 					<div class="card-head"><h2>엑셀로 신규 등록</h2><button type="button" class="btn btn-sm" id="manualTemplate">4개 시트 양식 받기</button></div>
 					<div class="card-body">
-						<div class="notice neutral">장학금·조건·제출서류·이미지 시트에서 <b>임시키</b>가 같은 행을 한 장학금으로 묶습니다. 파일은 1MB 이하 .xlsx.</div>
+						<div class="notice neutral">장학금·조건·제출서류·이미지 시트에서 <b>임시키</b>가 같은 행을 한 장학금으로 묶습니다. 파일은 1MB 이하 .xlsx.<br>조건 시트의 <b>단위</b> 칸을 채우면 숫자를 공고에 적힌 대로(평점 3.5, 2학년) 씁니다. 비우면 단위 미확인으로 저장됩니다. 대상 학교는 등록한 뒤 통합 수정에서 지정하며, 그 전에는 검수 대기로 남아 사용자에게 보이지 않습니다.</div>
 						<div class="toolbar"><input id="manualExcelFile" type="file" accept=".xlsx"><button type="button" class="btn" id="manualExcelDryRun">검사만</button><button type="button" class="btn btn-primary" id="manualExcelApply" disabled>실제 반영</button></div>
 						<div id="manualExcelResult"></div>
 					</div>
@@ -529,6 +557,7 @@
 </div>
 <script src="/admin/admin-core.js"></script>
 <script src="/admin/admin-audit.js"></script>
+<script src="/admin/admin-eligibility.js"></script>
 <script src="/admin/admin-console.js"></script>
 </body>
 </html>
