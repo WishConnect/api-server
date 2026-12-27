@@ -33,7 +33,8 @@ final class ConditionJudgeFixtures {
 	}
 
 	static ConditionJudge judge(MajorRepository majors, RegionRepository regions) {
-		return new DefaultConditionJudge(new MembershipJudge(new TargetMasterLookup(majors, regions)));
+		MembershipJudge membershipJudge = new MembershipJudge(new TargetMasterLookup(majors, regions));
+		return new DefaultConditionJudge(membershipJudge, new ResidenceJudge(membershipJudge));
 	}
 
 	/** 판정은 criterion으로만 분기하므로 분류는 임의의 값이다. */

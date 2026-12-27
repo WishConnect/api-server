@@ -2,8 +2,11 @@ package com.wishconnect.domain.scholarship.eligibility;
 
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Condition;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Criterion;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Manual;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.ManualReason;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Membership;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Numeric;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Residence;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.ConditionJudgement;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.UnknownReason;
 import com.wishconnect.domain.scholarship.util.MatchProfile;
@@ -22,6 +25,7 @@ import org.springframework.stereotype.Component;
 public class DefaultConditionJudge implements ConditionJudge {
 
 	private final MembershipJudge membershipJudge;
+	private final ResidenceJudge residenceJudge;
 
 	@Override
 	public ConditionJudgement judge(Condition condition, MatchProfile profile) {
@@ -48,6 +52,12 @@ public class DefaultConditionJudge implements ConditionJudge {
 		}
 		if (criterion instanceof Membership membership) {
 			return membershipJudge.judge(membership, profile);
+		}
+		if (criterion instanceof Residence residence) {
+			return residenceJudge.judge(residence, profile);
+		}
+		if (criterion instanceof Manual manual && manual.reason() != ManualReason.UNSUPPORTED_CONDITION) {
+			return Outcome.unknown(UnknownReason.SOURCE_UNVERIFIED);
 		}
 		return Outcome.unknown(UnknownReason.UNSUPPORTED_CONDITION);
 	}
