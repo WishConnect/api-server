@@ -29,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>관리자 공개 {@link #publish(Long)}: 사람이 확인했으므로 푼다. 대상 학교를 모르면 막는다.</li>
  * </ul>
  * 이미 공개된 장학금은 이 서비스가 다시 숨기지 않는다. 사용자가 스크랩해 둔 공고가 사라지면 안 되기 때문이다.
+ * 관리자가 골라서 숨기는 것은 {@link ScholarshipRecheckService} 가 한다.
  */
 @Slf4j
 @Service
