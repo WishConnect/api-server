@@ -2,10 +2,12 @@ package com.wishconnect.domain.scholarship.eligibility;
 
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Condition;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Criterion;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Membership;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Numeric;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.ConditionJudgement;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.UnknownReason;
 import com.wishconnect.domain.scholarship.util.MatchProfile;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -16,7 +18,10 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class DefaultConditionJudge implements ConditionJudge {
+
+	private final MembershipJudge membershipJudge;
 
 	@Override
 	public ConditionJudgement judge(Condition condition, MatchProfile profile) {
@@ -40,6 +45,9 @@ public class DefaultConditionJudge implements ConditionJudge {
 		}
 		if (criterion instanceof Numeric numeric) {
 			return NumericJudge.judge(numeric, profile.profile());
+		}
+		if (criterion instanceof Membership membership) {
+			return membershipJudge.judge(membership, profile);
 		}
 		return Outcome.unknown(UnknownReason.UNSUPPORTED_CONDITION);
 	}
