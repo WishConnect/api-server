@@ -252,6 +252,7 @@ public interface ScholarshipRepository extends JpaRepository<Scholarship, Long>,
 	@Query("""
 			select s from Scholarship s
 			where s.deletedAt is null
+			  and s.eligibilityLocked = false
 			  and not exists (
 			      select 1 from ScholarshipCondition c
 			      where c.scholarship = s and c.conditionType = :type)

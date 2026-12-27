@@ -1,5 +1,7 @@
 package com.wishconnect.domain.scholarship.service;
 
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -256,5 +258,69 @@ class ScholarshipSyncServiceTest {
 		verify(scholarshipMapper, never()).toScholarship(any(), any(), any());
 		verify(scholarshipRepository, never()).save(any(Scholarship.class));
 		verify(rawScholarshipRepository).save(raw);
+	}
+
+	private Scholarship syncOnce(Scholarship linked, RawScholarship raw, boolean closed) {
+		given(scholarshipApiClient.fetchScholarships()).willReturn(List.of(item()));
+		given(rawScholarshipRepository.findBySourceAndSourceId(any(), any())).willReturn(Optional.ofNullable(raw));
+		given(scholarshipMapper.isClosed(any())).willReturn(closed);
+		given(scholarshipMapper.createDedupKey(any())).willReturn("dedup");
+		given(scholarshipMapper.toScholarship(any(), any(), any())).willReturn(linked);
+		given(scholarshipRepository.findByDedupKey("dedup")).willReturn(Optional.of(linked));
+		given(scholarshipRepository.save(linked)).willReturn(linked);
+		scholarshipSyncService.sync();
+		return linked;
+	}
+
+	private Scholarship extracted() {
+		Scholarship scholarship = scholarship(1L);
+		scholarship.changeTargetSchools(TargetSchoolScope.NATIONWIDE, List.of(), "전국 대학생");
+		scholarship.changeEligibilityDataStatus(DataStatus.EXTRACTED, null);
+		return scholarship;
+	}
+
+	@Test
+	@DisplayName("원문이 그대로면 LLM 이 확인한 조건을 매일 동기화가 되돌리지 않는다")
+	void sameSourceKeepsExtractedEligibility() {
+		Scholarship linked = extracted();
+		syncOnce(linked, rawLinkedTo(linked), false);
+
+		verify(scholarshipConditionRepository, never()).deleteByScholarship(any());
+		assertThat(linked.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
+	}
+
+	@Test
+	@DisplayName("원문이 바뀌면 조건을 다시 만들고 확인 필요로 돌린다")
+	void changedSourceNeedsReview() {
+		Scholarship linked = syncOnce(extracted(), null, false);
+
+		verify(scholarshipConditionRepository).deleteByScholarship(linked);
+		assertThat(linked.getEligibilityDataStatus()).isEqualTo(DataStatus.REVIEW_REQUIRED);
+		assertThat(linked.getTargetSchoolScope()).isEqualTo(TargetSchoolScope.UNKNOWN);
+	}
+
+	@Test
+	@DisplayName("자격이 잠긴 공고는 원문이 바뀌거나 마감돼도 조건과 대상 학교를 유지한다")
+	void lockedEligibilitySurvivesSync() {
+		Scholarship changed = extracted();
+		changed.changeEligibilityLocked(true);
+		syncOnce(changed, null, false);
+		Scholarship closed = extracted();
+		closed.changeEligibilityLocked(true);
+		syncOnce(closed, rawLinkedTo(closed), true);
+
+		verify(scholarshipConditionRepository, never()).deleteByScholarship(any());
+		verify(scholarshipConditionRepository, never()).saveAll(any());
+		assertThat(List.of(changed, closed)).allMatch(s -> s.getEligibilityDataStatus() == DataStatus.EXTRACTED
+				&& s.getTargetSchoolScope() == TargetSchoolScope.NATIONWIDE);
+	}
+
+	@Test
+	@DisplayName("마감으로 조건을 지우면 자격 상태도 미검증으로 돌린다")
+	void closingResetsEligibility() {
+		Scholarship linked = extracted();
+		syncOnce(linked, rawLinkedTo(linked), true);
+
+		assertThat(linked.getEligibilityDataStatus()).isEqualTo(DataStatus.UNVERIFIED);
 	}
 }

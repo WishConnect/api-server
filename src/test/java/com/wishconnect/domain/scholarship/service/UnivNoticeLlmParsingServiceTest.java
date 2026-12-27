@@ -1,5 +1,6 @@
 package com.wishconnect.domain.scholarship.service;
 
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -741,5 +742,28 @@ class UnivNoticeLlmParsingServiceTest {
 				.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
 		assertThat(parseEligibility("전국 대학생 중 2학년 이상", scope + "\"conditions\":[" + grade + "," + invented + "]")
 				.getEligibilityDataStatus()).isEqualTo(DataStatus.REVIEW_REQUIRED);
+	}
+
+	@Test
+	@DisplayName("자격이 잠긴 공고는 재파싱해도 대상 학교·조건·상태가 그대로다. 제목 등 나머지는 갱신한다")
+	void lockedEligibilitySurvivesReparse() {
+		Scholarship existing = existingScholarship();
+		existing.changeTargetSchools(TargetSchoolScope.NATIONWIDE, List.of(), "관리자가 확인한 문장");
+		existing.changeEligibilityDataStatus(DataStatus.EXTRACTED, null);
+		existing.changeEligibilityLocked(true);
+		RawScholarship target = raw(901L, html(BODY), existing, ParseStatus.PENDING);
+		givenPendingTargets(List.of(target));
+		given(rawScholarshipRepository.countByScholarship(existing)).willReturn(1L);
+		given(llmClient.chat(any())).willReturn(LLM_RESPONSE.replace("\"selectionCount\"", "\"combined\":true,\"selectionCount\""));
+
+		service.parse(20, false, false);
+
+		assertThat(existing.getTitle()).contains("운연장학");
+		assertThat(existing.getTargetSchoolScope()).isEqualTo(TargetSchoolScope.NATIONWIDE);
+		assertThat(existing.getTargetSchoolEvidence()).isEqualTo("관리자가 확인한 문장");
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
+		assertThat(existing.isCombined()).isFalse();
+		verify(scholarshipConditionRepository, never()).deleteByScholarship(any());
+		verify(scholarshipConditionRepository, never()).saveAll(any());
 	}
 }
