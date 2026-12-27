@@ -43,7 +43,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-/** 저장소와 조건 판정({@link FakeConditionJudge})만 대신하고 나머지는 실제 코드를 연결한 추천 흐름. */
+/** 저장소만 대신하고 나머지는 실제 코드를 연결한 추천 흐름. */
 final class RecommendationHarness {
 
 	private static final UUID USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
@@ -60,7 +60,7 @@ final class RecommendationHarness {
 			conditionRepository, profileRepository, mock(UserFamilyTypeRepository.class), interestRepository,
 			(scholarship, rows) -> verified.containsKey(scholarship.getId())
 					? verified.get(scholarship.getId()) : legacyAssembler.assemble(scholarship, rows),
-			new FakeConditionJudge(), new DefaultEligibilityEvaluator());
+			TestConditionJudge.create(), new DefaultEligibilityEvaluator());
 	private final ScholarshipRecommendationService recommendationService = new ScholarshipRecommendationService(
 			scholarshipRepository, mock(EssayRepository.class), mock(InsightRepository.class),
 			eligibilityService, mock(UserRepository.class), scrapRepository, imageRepository,

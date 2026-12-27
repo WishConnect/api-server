@@ -11,9 +11,9 @@ import static org.mockito.Mockito.verify;
 import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse;
 import com.wishconnect.domain.scholarship.eligibility.DefaultEligibilityEvaluator;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status;
-import com.wishconnect.domain.scholarship.eligibility.FakeConditionJudge;
 import com.wishconnect.domain.scholarship.eligibility.LegacyEligibilityCriteriaAssembler;
 import com.wishconnect.domain.scholarship.eligibility.ScholarshipEligibilityService;
+import com.wishconnect.domain.scholarship.eligibility.TestConditionJudge;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
@@ -83,7 +83,7 @@ class ScholarshipDetailServiceTest {
 		ScholarshipEligibilityService eligibilityService = new ScholarshipEligibilityService(
 				scholarshipConditionRepository, userProfileRepository, mock(UserFamilyTypeRepository.class),
 				mock(UserInterestRepository.class), new LegacyEligibilityCriteriaAssembler(),
-				new FakeConditionJudge(), new DefaultEligibilityEvaluator());
+				TestConditionJudge.create(), new DefaultEligibilityEvaluator());
 		scholarshipDetailService = new ScholarshipDetailService(scholarshipRepository,
 				scholarshipConditionRepository, scholarshipDocumentRepository, scholarshipTimelineRepository,
 				scrapRepository, eligibilityService, scholarshipRecommendationService, imageRepository,
