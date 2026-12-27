@@ -1,9 +1,6 @@
 package com.wishconnect.domain.notification.scheduler;
 
 import com.wishconnect.domain.notification.service.NotificationService;
-import com.wishconnect.domain.scholarship.dto.CuratedScholarshipResponse;
-import com.wishconnect.domain.scholarship.dto.CuratedScholarshipResponse.ScholarshipCard;
-import com.wishconnect.domain.scholarship.dto.CuratedSort;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
 import com.wishconnect.domain.scholarship.repository.ScholarshipRepository;
 import com.wishconnect.domain.scholarship.service.ScholarshipRecommendationService;
@@ -31,6 +28,7 @@ import org.springframework.stereotype.Component;
 public class NotificationScheduler {
 
 	private static final List<Integer> DEADLINE_DAYS = List.of(7, 3, 1, 0);
+	private static final int RECOMMENDATION_LIMIT = 20;
 
 	private final ScholarshipRepository scholarshipRepository;
 	private final UserRepository userRepository;
@@ -71,15 +69,9 @@ public class NotificationScheduler {
 				.toList();
 		int targetCount = 0;
 		for (User user : users) {
-			// 온보딩을 안 끝낸 회원은 otherScholarships 가 비어 알림 대상에서 자연히 빠진다.
-			// 프로필이 없으면 "맞춤" 이라고 부를 근거가 없으므로 그편이 맞다.
-			// sort 는 개인화 응답에서 쓰이지 않지만 시그니처상 필요해 기본값을 넘긴다.
-			CuratedScholarshipResponse curated = scholarshipRecommendationService
-					.getCuratedScholarships(user.getId(), CuratedSort.DEADLINE, 1, 20);
-			List<Long> scholarshipIds = curated.otherScholarships().stream()
-					.filter(ScholarshipCard::eligible)
-					.map(ScholarshipCard::scholarshipId)
-					.toList();
+			// 온보딩을 안 끝낸 회원은 빈 목록이라 알림 대상에서 빠진다.
+			List<Long> scholarshipIds = scholarshipRecommendationService
+					.findTopEligibleIds(user.getId(), RECOMMENDATION_LIMIT);
 			Map<Long, Scholarship> scholarships = scholarshipRepository.findAllById(scholarshipIds).stream()
 					.collect(Collectors.toMap(Scholarship::getId, Function.identity()));
 			for (Long scholarshipId : scholarshipIds) {
