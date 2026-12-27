@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -14,8 +15,9 @@ import com.wishconnect.domain.common.entity.Region;
 import com.wishconnect.domain.common.entity.School;
 import com.wishconnect.domain.common.repository.MajorRepository;
 import com.wishconnect.domain.common.repository.RegionRepository;
-import com.wishconnect.domain.common.service.RegionResolver;
 import com.wishconnect.domain.common.repository.SchoolRepository;
+import com.wishconnect.domain.common.service.RegionResolver;
+import com.wishconnect.domain.common.service.SchoolResolver;
 import com.wishconnect.domain.user.dto.request.ProfileAcademicRequest;
 import com.wishconnect.domain.user.dto.request.ProfileBasicRequest;
 import com.wishconnect.domain.user.dto.request.ProfileHouseholdRequest;
@@ -45,11 +47,15 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -89,6 +95,7 @@ class UserProfileServiceTest {
 				userRepository,
 				userProfileRepository,
 				regionResolver,
+				new SchoolResolver(schoolRepository),
 				schoolRepository,
 				majorRepository,
 				familyTypeRepository,
@@ -242,6 +249,8 @@ class UserProfileServiceTest {
 	@Test
 	@DisplayName("6종에 없는 전공 계열은 INVALID_MAJOR_CATEGORY로 막는다")
 	void saveAcademic_rejectsUnknownMajorCategory() {
+		given(schoolRepository.save(any(School.class))).willReturn(School.builder().name("건국대학교").build());
+
 		assertThatThrownBy(() -> userProfileService.saveAcademic(userId, academicRequest("공학")))
 				.isInstanceOf(CustomException.class)
 				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_MAJOR_CATEGORY);
@@ -387,5 +396,58 @@ class UserProfileServiceTest {
 
 	private long iterableSize(Iterable<?> values) {
 		return StreamSupport.stream(values.spliterator(), false).count();
+	}
+
+	@Nested
+	@DisplayName("학교 연결")
+	class SchoolMatching {
+
+		private final School seoulNational = School.builder().id(1L).name("서울대학교").build();
+
+		@ParameterizedTest
+		@ValueSource(strings = {"서울대", "서울 대학교", " 서울대학교 ", "서울 대"})
+		@DisplayName("표기만 다르면 기존 학교를 쓴다")
+		void reusesExistingSchool(String input) {
+			master(seoulNational);
+
+			assertThat(savedSchool(input)).isSameAs(seoulNational);
+			verify(schoolRepository, never()).save(any(School.class));
+		}
+
+		@ParameterizedTest
+		@ValueSource(strings = {"서울시립대학교", "서울여자대학교", "서울여대", "서울대학교(연건)", "서울대학교 관악캠퍼스"})
+		@DisplayName("이름 일부만 같은 학교나 캠퍼스 표기는 합치지 않고 새로 저장한다")
+		void createsWhenOnlyPartOfNameMatches(String input) {
+			master(seoulNational);
+
+			School school = savedSchool(input);
+
+			assertThat(school).isNotSameAs(seoulNational);
+			assertThat(school.getName()).isEqualTo(input);
+		}
+
+		@Test
+		@DisplayName("후보가 여럿이면 하나를 고르지 않고 새로 저장한다")
+		void createsWhenAmbiguous() {
+			master(seoulNational, School.builder().id(2L).name("서울 대학교").build());
+
+			assertThat(savedSchool("서울대").getName()).isEqualTo("서울대");
+		}
+
+		private void master(School... schools) {
+			lenient().when(schoolRepository.findAll()).thenReturn(List.of(schools));
+			lenient().when(schoolRepository.findFirstByName(any())).thenAnswer(call -> Stream.of(schools)
+					.filter(school -> school.getName().equals(call.getArgument(0))).findFirst());
+			lenient().when(schoolRepository.save(any(School.class))).thenAnswer(call -> call.getArgument(0));
+		}
+
+		private School savedSchool(String university) {
+			Major major = Major.builder().name("컴퓨터공학").category(MajorCategory.ENGINEERING).build();
+			given(majorRepository.findFirstByNameAndCategory("컴퓨터공학", MajorCategory.ENGINEERING))
+					.willReturn(Optional.of(major));
+			userProfileService.saveAcademic(userId, new ProfileAcademicRequest(
+					university, "공학계열", "컴퓨터공학", "ENROLLED", "3학년", null, null, null));
+			return profile.getSchool();
+		}
 	}
 }
