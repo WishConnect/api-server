@@ -17,7 +17,9 @@ import com.wishconnect.domain.scholarship.entity.ConditionRef;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
 import com.wishconnect.domain.user.entity.UserProfile;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -100,5 +102,34 @@ class RankingAndMessageRegressionTest {
 			assertThat(card.matchScore()).isZero();
 			assertThat(card.matchReasons()).doesNotContain(ALL_REQUIRED_MET);
 		});
+	}
+
+	@Test
+	@DisplayName("한 기관 공고가 몰려도 추천과 알림에서 세 번 연달아 나오지 않고, 페이지를 넘겨도 빠지거나 겹치지 않는다")
+	void spreadsProvidersAcrossPages() {
+		// 1~8번은 한 기관, 9~12번은 서로 다른 기관이다. 점수가 모두 같아 흩지 않으면 1~8번이 앞을 덮는다.
+		Notice[] notices = LongStream.rangeClosed(1, 12)
+				.mapToObj(id -> notice(scholarship(id, "공고" + id, id <= 8 ? "가상대학교" : "가상재단" + id)))
+				.toArray(Notice[]::new);
+		RecommendationHarness harness = RecommendationHarness.onboarded(UserProfile.builder().build(), notices);
+		for (Notice notice : notices) {
+			harness.verified(notice, VerifiedCriteria.noRestrictions());
+		}
+
+		List<Long> featured = ids(harness.curate().featured());
+		assertThat(featured).hasSize(12).doesNotHaveDuplicates().startsWith(1L, 2L, 9L, 3L, 4L, 10L);
+		assertThat(harness.notificationTargets(20)).isEqualTo(featured);
+
+		List<Long> paged = new ArrayList<>();
+		for (int page = 1; page <= 3; page++) {
+			paged.addAll(ids(harness.curate(page, 3).otherScholarships()));
+		}
+		assertThat(paged).doesNotHaveDuplicates()
+				.containsExactlyInAnyOrderElementsOf(featured.subList(5, 12))
+				.isEqualTo(ids(harness.curate(1, 20).otherScholarships()));
+	}
+
+	private static List<Long> ids(List<ScholarshipCard> cards) {
+		return cards.stream().map(ScholarshipCard::scholarshipId).toList();
 	}
 }

@@ -115,6 +115,10 @@ final class RecommendationHarness {
 		return recommendationService.getCuratedScholarships(USER_ID, CuratedSort.DEADLINE, 1, 10);
 	}
 
+	CuratedScholarshipResponse curate(int page, int size) {
+		return recommendationService.getCuratedScholarships(USER_ID, CuratedSort.DEADLINE, page, size);
+	}
+
 	HomeSummaryResponse home() {
 		return recommendationService.getHomeSummary(USER_ID);
 	}

@@ -57,7 +57,7 @@ import org.springframework.transaction.annotation.Transactional;
 PERSONALIZED 의 규칙:
 - 자격은 ScholarshipEligibilityService 가 판정한다. 여기서는 상태에 따라 섹션을 나누고 순서만 매긴다.
 - featured·campus·other·건수에는 ELIGIBLE 만 넣는다. NEEDS_VERIFICATION 은 따로 내려준다.
-- featured = 지원 가능 공고 전체(점수순, 동점은 마감순). campus = 소속 학교 키워드를 포함한 교내(INTERNAL).
+- featured = 지원 가능 공고 전체(점수순, 동점은 마감순, 같은 기관은 흩는다). campus = 소속 학교 키워드를 포함한 교내(INTERNAL).
  */
 @Service
 @RequiredArgsConstructor
@@ -200,9 +200,8 @@ public class ScholarshipRecommendationService {
 		List<ScoredScholarship> eligibleList = scored.stream().filter(ScoredScholarship::eligible).toList();
 
 		// 프론트가 처음 5건과 더보기를 나누므로, 지원 가능한 전체를 정렬해 내려준다.
-		// 교내·교외·근로를 모두 포함하고 점수 동점일 때만 마감일을 본다.
-		List<ScoredScholarship> featured = eligibleList.stream()
-				.sorted(recommendationComparator()).toList();
+		// 교내·교외·근로를 모두 포함하고 점수 동점일 때만 마감일을 본다. 같은 기관은 흩는다.
+		List<ScoredScholarship> featured = rankEligible(eligibleList);
 		Set<Long> featuredTopIds = featured.stream().limit(FEATURED_LIMIT)
 				.map(s -> s.scholarship().getId())
 				.collect(Collectors.toSet());
@@ -218,11 +217,11 @@ public class ScholarshipRecommendationService {
 				.toList();
 
 		// 그 외 추천: featured 첫 5건을 제외한 나머지 지원 가능 장학금.
-		List<ScoredScholarship> otherRanked = eligibleList.stream()
+		// 페이지를 자르기 전에 전체 순서를 정해야 페이지를 넘겨도 공고가 빠지거나 겹치지 않는다.
+		List<ScoredScholarship> otherRanked = rankEligible(eligibleList.stream()
 				.filter(s -> !featuredTopIds.contains(s.scholarship().getId()))
 				.filter(s -> matchesFilters(s, filters, scrappedIds))
-				.sorted(recommendationComparator())
-				.toList();
+				.toList());
 		List<ScholarshipCard> others = otherRanked.stream()
 				.map(s -> s.toCard(SECTION_OTHER, scrappedIds, posters))
 				.toList();
@@ -260,6 +259,13 @@ public class ScholarshipRecommendationService {
 				paged.items(),
 				paged.pagination()
 		);
+	}
+
+	/** 지원 가능한 공고를 점수순으로 세운 뒤 같은 기관이 몰리지 않게 흩는다. */
+	private List<ScoredScholarship> rankEligible(List<ScoredScholarship> eligible) {
+		return ScholarshipRanker.diversify(
+				eligible.stream().sorted(recommendationComparator()).toList(),
+				scored -> scored.scholarship().getProvider());
 	}
 
 	private Comparator<ScoredScholarship> recommendationComparator() {
@@ -433,10 +439,11 @@ public class ScholarshipRecommendationService {
 	/** 추천 알림 대상. 지원 가능한 공고 id 를 추천 순위대로 준다. 온보딩을 끝내지 않았으면 비어 있다. */
 	@Transactional(readOnly = true)
 	public List<Long> findTopEligibleIds(UUID userId, int limit) {
-		return eligibilityService.findPersonalProfile(userId)
+		List<ScoredScholarship> eligibleList = eligibilityService.findPersonalProfile(userId)
 				.map(this::scoreOpenScholarships).orElse(List.of()).stream()
 				.filter(ScoredScholarship::eligible)
-				.sorted(recommendationComparator())
+				.toList();
+		return rankEligible(eligibleList).stream()
 				.limit(limit)
 				.map(s -> s.scholarship().getId())
 				.toList();
