@@ -471,15 +471,22 @@ public class ScholarshipRecommendationService {
 		ScholarshipRanker.Score scored = ScholarshipRanker.score(scholarship, assessment.criteria(),
 				assessment.decision(), dDay);
 
-		List<String> reasons = assessment.sourceVerified()
-				? describe(conditions, Result.MATCH, matchProfile) : List.of();
-		// 조건 대조에서 나온 사유가 우선이고, 점수 구성은 뒤에 붙인다.
-		if (!reasons.isEmpty() || assessment.status() != Status.INELIGIBLE) {
-			reasons = Stream.concat(reasons.stream(), scored.reasons().stream()).distinct().toList();
-		} else {
-			reasons = describe(conditions, Result.MISMATCH, matchProfile);
+		return new ScoredScholarship(scholarship, assessment, scored.total(), dDay,
+				reasonsOf(assessment, conditions, scored, matchProfile));
+	}
+
+	/** 조건 대조에서 나온 사유를 먼저, 랭커의 설명을 뒤에 붙인다. */
+	private static List<String> reasonsOf(EligibilityAssessment assessment, List<JudgedCondition> conditions,
+			ScholarshipRanker.Score scored, MatchProfile matchProfile) {
+		List<String> ranked = ScholarshipRanker.reasons(assessment.criteria(), assessment.decision(), scored);
+		if (assessment.status() == Status.NEEDS_VERIFICATION) {
+			return ranked;
 		}
-		return new ScoredScholarship(scholarship, assessment, scored.total(), dDay, reasons);
+		List<String> matched = describe(conditions, Result.MATCH, matchProfile);
+		if (assessment.status() == Status.INELIGIBLE && matched.isEmpty()) {
+			return describe(conditions, Result.MISMATCH, matchProfile);
+		}
+		return Stream.concat(matched.stream(), ranked.stream()).distinct().toList();
 	}
 
 	/** 지원 가능한 공고에서는 공통 조건과 내가 충족한 전형만 본다. 다른 전형의 불일치는 나와 상관없다. */

@@ -83,6 +83,13 @@ final class VerifiedCriteria {
 				bracket + "구간 이하");
 	}
 
+	/** 지원 성격. 계약에 따라 언제나 우대다. */
+	static Condition financialAid(String id, long interestId) {
+		return condition(id, ConditionType.FINANCIAL_AID_TYPE, ConditionNecessity.PREFERRED,
+				new Membership(MembershipOperator.INCLUDED, List.of(new Target(TargetType.FINANCIAL_AID_TYPE,
+						Long.toString(interestId), "등록금 지원"))), "등록금 지원");
+	}
+
 	static Condition manual(String id, ConditionType type) {
 		return condition(id, type, ConditionNecessity.REQUIRED,
 				new Manual(ManualReason.UNSUPPORTED_CONDITION), "자동으로 확인할 수 없는 조건");

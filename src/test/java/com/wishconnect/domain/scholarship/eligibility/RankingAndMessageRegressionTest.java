@@ -28,6 +28,8 @@ import org.junit.jupiter.api.Test;
  */
 class RankingAndMessageRegressionTest {
 
+	private static final String ALL_REQUIRED_MET = "필수 자격을 모두 충족합니다";
+	private static final String SOURCE_UNVERIFIED = "공고의 지원 자격을 아직 확인하지 못했습니다. 원문을 확인해 주세요";
 	private static final long INTEREST_ID = 7L;
 
 	@Test
@@ -45,10 +47,11 @@ class RankingAndMessageRegressionTest {
 				.withInterest(INTEREST_ID).curate();
 
 		assertThat(curated.featured()).extracting(ScholarshipCard::scholarshipId).containsExactly(2L);
+		assertThat(curated.featured().get(0).matchReasons()).contains(ALL_REQUIRED_MET);
 		assertThat(curated.needsVerificationScholarships()).singleElement().satisfies(card -> {
 			assertThat(card.scholarshipId()).isEqualTo(1L);
 			assertThat(card.matchScore()).isZero();
-			assertThat(card.matchReasons()).noneMatch(reason -> reason.startsWith("지원 자격이"));
+			assertThat(card.matchReasons()).containsExactly(SOURCE_UNVERIFIED);
 		});
 	}
 
@@ -59,7 +62,43 @@ class RankingAndMessageRegressionTest {
 			assertThat(RecommendationHarness.onboarded(EligibilityFixtures.issueProfile(), notice)
 					.curate().needsVerificationScholarships()).singleElement()
 					.satisfies(card -> assertThat(card.matchReasons())
-							.noneMatch(reason -> reason.startsWith("지원 자격이")));
+							.containsExactly(SOURCE_UNVERIFIED));
 		}
+	}
+
+	@Test
+	@DisplayName("원문은 확인했지만 소득을 입력하지 않았으면, 맞은 성적이 아니라 확인할 소득을 안내한다")
+	void explainsMissingIncome() {
+		Notice notice = notice(scholarship(1L, "소득·성적 장학금", "가상재단"));
+		RecommendationHarness harness = RecommendationHarness.onboarded(
+				UserProfile.builder().semesterGpa(gpa("3.80")).build(), notice)
+				.verified(notice, VerifiedCriteria.extracted(
+						VerifiedCriteria.gpa("g", AcademicPeriod.PREVIOUS_SEMESTER, "4.5"),
+						VerifiedCriteria.incomeAtMost("i", 8)));
+		List<String> expected = List.of("프로필 정보만으로는 소득분위 조건을 확인할 수 없습니다");
+
+		assertThat(harness.curate().needsVerificationScholarships()).singleElement()
+				.satisfies(card -> assertThat(card.matchReasons()).isEqualTo(expected));
+		assertThat(harness.detail(notice).matchReasons()).isEqualTo(expected);
+	}
+
+	@Test
+	@DisplayName("관심 분야가 맞아도 자격이 없는 공고는 추천하지 않는다")
+	void interestDoesNotRescueIneligible() {
+		Notice notice = notice(scholarship(1L, "소득 초과", "가상재단"));
+		RecommendationHarness harness = RecommendationHarness.onboarded(
+				UserProfile.builder().incomeLevel(9).build(), notice)
+				.verified(notice, VerifiedCriteria.extracted(VerifiedCriteria.incomeAtMost("i", 3),
+						VerifiedCriteria.financialAid("aid", INTEREST_ID)))
+				.withInterest(INTEREST_ID);
+		CuratedScholarshipResponse curated = harness.curate();
+
+		assertThat(curated.featured()).isEmpty();
+		assertThat(curated.otherScholarships()).isEmpty();
+		assertThat(harness.notificationTargets(20)).isEmpty();
+		assertThat(curated.ineligibleScholarships()).singleElement().satisfies(card -> {
+			assertThat(card.matchScore()).isZero();
+			assertThat(card.matchReasons()).doesNotContain(ALL_REQUIRED_MET);
+		});
 	}
 }
