@@ -6,6 +6,7 @@ import com.wishconnect.domain.common.entity.Region;
 import com.wishconnect.domain.common.entity.School;
 import com.wishconnect.domain.common.repository.MajorRepository;
 import com.wishconnect.domain.common.service.RegionResolver;
+import com.wishconnect.domain.common.service.SchoolResolver;
 import com.wishconnect.domain.common.repository.SchoolRepository;
 import com.wishconnect.domain.user.dto.request.ProfileAcademicRequest;
 import com.wishconnect.domain.user.dto.request.ProfileBasicRequest;
@@ -62,6 +63,7 @@ public class UserProfileService {
 	private final UserRepository userRepository;
 	private final UserProfileRepository userProfileRepository;
 	private final RegionResolver regionResolver;
+	private final SchoolResolver schoolResolver;
 	private final SchoolRepository schoolRepository;
 	private final MajorRepository majorRepository;
 	private final FamilyTypeRepository familyTypeRepository;
@@ -202,10 +204,22 @@ public class UserProfileService {
 		return region;
 	}
 
+	/**
+	 * 표기만 다른 학교("서울대", "서울 대학교")가 하나로 특정되면 기존 학교를 쓴다.
+	 *
+	 * <p>자격 판정이 학교를 ID 로 비교하므로 같은 학교에 행이 둘 생기면 자격 있는 학생이 다른 학교
+	 * 학생으로 판정된다. 특정하지 못하면 비슷한 학교로 추정하지 않고 새로 저장한다.
+	 */
 	private School getOrCreateSchool(String name) {
-		String normalized = normalizeRequired(name);
-		return schoolRepository.findFirstByName(normalized)
-				.orElseGet(() -> schoolRepository.save(School.builder().name(normalized).build()));
+		String requested = normalizeRequired(name);
+		School existing = schoolResolver.byName(requested);
+		if (existing != null) {
+			return existing;
+		}
+		School created = schoolRepository.save(School.builder().name(requested).build());
+		// 사용자가 입력한 문자열은 남기지 않는다. 이름은 학교 ID 로 찾을 수 있다.
+		log.info("School not matched, created new row. schoolId={}", created.getId());
+		return created;
 	}
 
 	/**
