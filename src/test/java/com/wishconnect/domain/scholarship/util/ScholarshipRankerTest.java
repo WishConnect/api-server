@@ -185,6 +185,44 @@ class ScholarshipRankerTest {
 	@Test
 	@DisplayName("점수가 낮은 이유도 사용자에게 말해 준다")
 	void explainsLowTrust() {
-		assertThat(eligible(bare(), null).reasons()).contains("공고에 정보가 적어 직접 확인이 필요합니다");
+		assertThat(ScholarshipRanker.reasons(REQUIRED_ONLY, decision(Status.ELIGIBLE), eligible(bare(), null)))
+				.contains("공고에 정보가 적어 직접 확인이 필요합니다");
+	}
+
+	@Test
+	@DisplayName("자격이 없는 공고에는 문구를 붙이지 않는다")
+	void noReasonsForIneligible() {
+		assertThat(ScholarshipRanker.reasons(REQUIRED_ONLY,
+				decision(Status.INELIGIBLE, judged("gpa", Result.MISMATCH)), Score.NONE)).isEmpty();
+	}
+
+	@Test
+	@DisplayName("확인 필요 공고는 모르는 필수 조건만 이유에 맞게 안내한다")
+	void explainsWhatToVerify() {
+		EligibilityCriteria criteria = criteria(required("gpa"),
+				new Condition("income", ConditionType.INCOME_CRITERIA, ConditionNecessity.REQUIRED, null, null),
+				new Condition("award", ConditionType.SPECIFIC_QUALIFICATION, ConditionNecessity.REQUIRED, null, null),
+				preferred("region", ConditionType.REGION_RESIDENCY));
+
+		assertThat(ScholarshipRanker.reasons(criteria, decision(Status.NEEDS_VERIFICATION,
+				judged("gpa", Result.MATCH), judged("income", Result.UNKNOWN),
+				new ConditionJudgement("award", Result.UNKNOWN, UnknownReason.UNSUPPORTED_CONDITION),
+				judged("region", Result.UNKNOWN)), Score.NONE))
+				.containsExactly("프로필 정보만으로는 소득 조건을 확인할 수 없습니다",
+						"특정 자격 조건은 공고에서 직접 확인해 주세요");
+	}
+
+	@Test
+	@DisplayName("이미 불충족이 확정된 전형의 조건은 확인하라고 하지 않는다")
+	void skipsRuledOutRoute() {
+		EligibilityCriteria criteria = new EligibilityCriteria(DataStatus.EXTRACTED, null, List.of(), List.of(
+				new ApplicationRoute("A", "전형 A", List.of(required("a"),
+						new Condition("school", ConditionType.UNIVERSITY_TYPE, ConditionNecessity.REQUIRED, null, null))),
+				new ApplicationRoute("B", "전형 B", List.of(
+						new Condition("major", ConditionType.MAJOR_FIELD, ConditionNecessity.REQUIRED, null, null)))));
+
+		assertThat(ScholarshipRanker.reasons(criteria, decision(Status.NEEDS_VERIFICATION,
+				judged("a", Result.UNKNOWN), judged("school", Result.MISMATCH), judged("major", Result.UNKNOWN)),
+				Score.NONE)).containsExactly("프로필 정보만으로는 전공 조건을 확인할 수 없습니다");
 	}
 }

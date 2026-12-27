@@ -2,10 +2,13 @@ package com.wishconnect.domain.scholarship.util;
 
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Condition;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Numeric;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.ConditionJudgement;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Result;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.UnknownReason;
 import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
@@ -14,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -58,6 +62,8 @@ public final class ScholarshipRanker {
 	/** 한 기관이 연속으로 차지할 수 있는 최대 칸. */
 	private static final int SAME_PROVIDER_RUN = 2;
 
+	private static final String SOURCE_UNVERIFIED = "공고의 지원 자격을 아직 확인하지 못했습니다. 원문을 확인해 주세요";
+
 	private ScholarshipRanker() {
 	}
 
@@ -66,18 +72,6 @@ public final class ScholarshipRanker {
 
 		/** 자격을 확인하지 못했거나 자격이 없는 공고. */
 		public static final Score NONE = new Score(0, 0, 0, 0, 0);
-
-		/** 사용자에게 보여줄 한 줄. 0점짜리 조각은 말하지 않는다. */
-		public List<String> reasons() {
-			List<String> reasons = new ArrayList<>();
-			if (deadline > 0) {
-				reasons.add("곧 마감합니다");
-			}
-			if (trust <= LOW_TRUST) {
-				reasons.add("공고에 정보가 적어 직접 확인이 필요합니다");
-			}
-			return reasons;
-		}
 	}
 
 	public static Score score(Scholarship scholarship, EligibilityCriteria criteria,
@@ -96,6 +90,97 @@ public final class ScholarshipRanker {
 		return new Score(preferred + interest + trust + deadline, preferred, interest, trust, deadline);
 	}
 
+	/**
+	 * 사용자에게 보여줄 문구.
+	 *
+	 * <p>자격이 맞는다는 말은 지원 가능한 공고에만 한다. 확인하지 못한 공고에는 무엇을 확인해야
+	 * 하는지만 적고, 일부 조건이 맞았다는 사실로 기대를 주지 않는다. 자격이 없는 공고에는 덧붙일 말이 없다.
+	 */
+	public static List<String> reasons(EligibilityCriteria criteria, EligibilityDecision decision, Score score) {
+		if (decision.eligibilityStatus() == Status.NEEDS_VERIFICATION) {
+			return verificationReasons(criteria, decision);
+		}
+		if (decision.eligibilityStatus() != Status.ELIGIBLE) {
+			return List.of();
+		}
+		List<String> reasons = new ArrayList<>();
+		reasons.add(criteria.dataStatus() == DataStatus.NO_RESTRICTIONS
+				? "지원 자격 제한이 없는 공고입니다" : "필수 자격을 모두 충족합니다");
+		if (score.preferred() > 0) {
+			reasons.add("우대 조건에 해당합니다");
+		}
+		if (score.deadline() > 0) {
+			reasons.add("곧 마감합니다");
+		}
+		if (score.trust() <= LOW_TRUST) {
+			reasons.add("공고에 정보가 적어 직접 확인이 필요합니다");
+		}
+		return List.copyOf(reasons);
+	}
+
+	private static List<String> verificationReasons(EligibilityCriteria criteria, EligibilityDecision decision) {
+		// 원문을 확인하지 못했으면 조건별 판정도 믿을 수 없다. 프로필을 채우라고 안내해도 풀리지 않는다.
+		if (criteria.dataStatus() != DataStatus.EXTRACTED) {
+			return List.of(SOURCE_UNVERIFIED);
+		}
+		Map<String, ConditionJudgement> judgements = decision.conditionJudgements().stream()
+				.collect(Collectors.toMap(ConditionJudgement::conditionId, Function.identity(), (a, b) -> a));
+		// 이미 불충족이 확정된 전형은 확인해도 지원할 수 없으므로 안내하지 않는다.
+		Stream<Condition> openRoutes = criteria.routes().stream()
+				.filter(route -> route.conditions().stream().noneMatch(condition -> isRequired(condition)
+						&& resultOf(condition, judgements) == Result.MISMATCH))
+				.flatMap(route -> route.conditions().stream());
+		List<String> reasons = Stream.concat(criteria.commonConditions().stream(), openRoutes)
+				.filter(ScholarshipRanker::isRequired)
+				.filter(condition -> resultOf(condition, judgements) == Result.UNKNOWN)
+				.map(condition -> verificationReason(condition, judgements.get(condition.conditionId())))
+				.distinct()
+				.toList();
+		return reasons.isEmpty() ? List.of(SOURCE_UNVERIFIED) : reasons;
+	}
+
+	private static String verificationReason(Condition condition, ConditionJudgement judgement) {
+		String label = labelOf(condition);
+		return judgement != null && judgement.unknownReason() == UnknownReason.MISSING_PROFILE
+				? "프로필 정보만으로는 " + label + " 조건을 확인할 수 없습니다"
+				: label + " 조건은 공고에서 직접 확인해 주세요";
+	}
+
+	private static String labelOf(Condition condition) {
+		if (condition.criterion() instanceof Numeric numeric && numeric.metric() != null) {
+			return switch (numeric.metric()) {
+				case GPA -> "성적";
+				case EARNED_CREDITS -> "이수학점";
+				case PERCENTILE -> "백분위";
+				case GRADE_YEAR -> "학년";
+				case SEMESTER -> "학기";
+				case INCOME_BRACKET -> "소득분위";
+			};
+		}
+		return switch (condition.type()) {
+			case UNIVERSITY_TYPE -> "대상 학교";
+			case MAJOR_FIELD -> "전공";
+			case GRADE_LEVEL -> "학년·재학 상태";
+			case ACADEMIC_CRITERIA -> "성적";
+			case INCOME_CRITERIA -> "소득";
+			case REGION_RESIDENCY -> "거주지역";
+			case SPECIFIC_QUALIFICATION -> "특정 자격";
+			case RESTRICTION -> "지원 제한";
+			case FINANCIAL_AID_TYPE -> "지원 성격";
+			case RECOMMENDATION_REQUIRED -> "추천서";
+		};
+	}
+
+	private static Result resultOf(Condition condition, Map<String, ConditionJudgement> judgements) {
+		ConditionJudgement judgement = judgements.get(condition.conditionId());
+		return judgement == null ? Result.UNKNOWN : judgement.result();
+	}
+
+	/** 필수·우대 표시가 없으면 자격 판정과 똑같이 필수로 본다. */
+	private static boolean isRequired(Condition condition) {
+		return condition.necessity() != ConditionNecessity.PREFERRED;
+	}
+
 	/** 공통 조건과 내가 충족한 전형에서 맞은 우대 조건. 다른 전형의 우대는 받을 수 없으므로 세지 않는다. */
 	private static List<Condition> matchedPreferred(EligibilityCriteria criteria, EligibilityDecision decision) {
 		Set<String> matchedIds = decision.conditionJudgements().stream()
@@ -106,7 +191,7 @@ public final class ScholarshipRanker {
 				.filter(route -> decision.matchedRouteIds().contains(route.routeId()))
 				.flatMap(route -> route.conditions().stream());
 		return Stream.concat(criteria.commonConditions().stream(), routeConditions)
-				.filter(condition -> condition.necessity() == ConditionNecessity.PREFERRED)
+				.filter(condition -> !isRequired(condition))
 				.filter(condition -> matchedIds.contains(condition.conditionId()))
 				.toList();
 	}
