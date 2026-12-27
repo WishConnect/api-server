@@ -94,7 +94,10 @@ public class ScholarshipFieldRestorer {
 		for (String field : fields) {
 			if (ScholarshipChangeFields.CONDITIONS.equals(field) || ScholarshipChangeFields.DOCUMENTS.equals(field)
 					|| ScholarshipChangeFields.TIMELINE.equals(field)
-					|| ScholarshipChangeFields.PERIOD_LOCKED.equals(field)) {
+					|| ScholarshipChangeFields.PERIOD_LOCKED.equals(field)
+					|| ScholarshipChangeFields.TARGET_SCHOOL.equals(field)
+					|| ScholarshipChangeFields.ELIGIBILITY_STATUS.equals(field)
+					|| ScholarshipChangeFields.ELIGIBILITY_LOCKED.equals(field)) {
 				continue;
 			}
 			merged.set(field, recordedScholarship.get(field));
@@ -123,6 +126,7 @@ public class ScholarshipFieldRestorer {
 				aggregateStore.replaceDocumentsFromSnapshot(scholarshipId, snapshot.documents());
 			}
 		}
+		restoreEligibility(scholarshipId, recorded, fields);
 		// 선발 일정·기간 고정은 2026-10 이후 기록에만 있다. 키가 없는 옛 기록이면 현재 값을 그대로 둔다
 		// (없는 것을 "빈 일정"으로 읽어 지워 버리면 안 된다).
 		if (fields.contains(ScholarshipChangeFields.TIMELINE)
@@ -135,6 +139,23 @@ public class ScholarshipFieldRestorer {
 			find(scholarshipId).changePeriodLocked(
 					recordedScholarship.path(ScholarshipChangeFields.PERIOD_LOCKED).asBoolean(false));
 		}
+	}
+
+	/** 대상 학교·검수 상태·잠금은 2026-12 이후 기록에만 있다. 키가 없으면 현재 값을 그대로 둔다. */
+	private void restoreEligibility(Long scholarshipId, JsonNode recorded, Set<String> fields) {
+		boolean targetSchool = chosenAndRecorded(recorded, fields, ScholarshipChangeFields.TARGET_SCHOOL);
+		boolean status = chosenAndRecorded(recorded, fields, ScholarshipChangeFields.ELIGIBILITY_STATUS);
+		boolean locked = chosenAndRecorded(recorded, fields, ScholarshipChangeFields.ELIGIBILITY_LOCKED);
+		if (targetSchool || status || locked) {
+			AdminScholarshipDetailResponse.ScholarshipData data =
+					read(recorded.path("scholarship"), AdminScholarshipDetailResponse.ScholarshipData.class);
+			aggregateStore.restoreEligibilityFromSnapshot(scholarshipId, targetSchool ? data.targetSchool() : null,
+					status ? data.eligibilityStatus() : null, locked ? data.eligibilityLocked() : null);
+		}
+	}
+
+	private static boolean chosenAndRecorded(JsonNode recorded, Set<String> fields, String field) {
+		return fields.contains(field) && ScholarshipChangeFields.recorded(Kind.AGGREGATE, recorded, field);
 	}
 
 	private Scholarship find(Long scholarshipId) {

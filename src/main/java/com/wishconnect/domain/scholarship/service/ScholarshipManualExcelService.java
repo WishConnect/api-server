@@ -1,7 +1,10 @@
 package com.wishconnect.domain.scholarship.service;
 
 import com.wishconnect.domain.scholarship.dto.ManualExcelImportResult;
+import com.wishconnect.domain.scholarship.dto.ConditionCriterionData;
 import com.wishconnect.domain.scholarship.dto.ScholarshipManualFullRequest;
+import com.wishconnect.domain.scholarship.entity.CriterionStatus;
+import com.wishconnect.domain.scholarship.util.ConditionValueUnits;
 import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
@@ -51,7 +54,8 @@ public class ScholarshipManualExcelService {
 			"자기소개서", "자기소개서근거", "면접", "면접근거", "원문URL", "원문HTML"
 	};
 	private static final String[] CONDITION_HEADERS = {
-			"임시키*", "조건유형*", "필수여부", "연산자", "원문*", "숫자값", "최대값", "참조라벨(쉼표구분)"
+			"임시키*", "조건유형*", "필수여부", "연산자", "원문*", "숫자값", "최대값", "참조라벨(쉼표구분)",
+			"단위(평점·이수학점·백분위·학년·학기·지원구간)"
 	};
 	private static final String[] DOCUMENT_HEADERS = {
 			"임시키*", "서류명*", "자기소개서여부", "표시순서", "다운로드URL"
@@ -154,14 +158,29 @@ public class ScholarshipManualExcelService {
 		for (int i = 1; i <= sheet.getLastRowNum(); i++) {
 			Row row = sheet.getRow(i); if (blank(row)) continue;
 			String key = required(text(row, 0));
-			ScholarshipManualFullRequest.Condition value = new ScholarshipManualFullRequest.Condition(
-					requiredEnum(ConditionType.class, text(row, 1)),
-					enumValue(ConditionOperator.class, text(row, 3)),
-					enumValue(ConditionNecessity.class, text(row, 2)),
-					integer(row, 5), integer(row, 6), required(text(row, 4)), labels(text(row, 7)));
-			result.computeIfAbsent(key, ignored -> new ArrayList<>()).add(value);
+			result.computeIfAbsent(key, ignored -> new ArrayList<>()).add(condition(row));
 		}
 		return result;
+	}
+
+	/** 단위 칸이 비었거나 없는 옛 양식이면 단위를 추정하지 않는다. 저장할 때 단위 미확인이 된다. */
+	private ScholarshipManualFullRequest.Condition condition(Row row) {
+		ConditionType type = requiredEnum(ConditionType.class, text(row, 1));
+		ConditionOperator operator = enumValue(ConditionOperator.class, text(row, 3));
+		ConditionNecessity necessity = enumValue(ConditionNecessity.class, text(row, 2));
+		String quote = required(text(row, 4));
+		List<String> labels = labels(text(row, 7));
+		String unit = text(row, 8);
+		if (unit == null) {
+			return new ScholarshipManualFullRequest.Condition(type, operator, necessity,
+					integer(row, 5), integer(row, 6), quote, labels);
+		}
+		ConditionValueUnits.Stored stored = ConditionValueUnits.toStored(type, unit, operator,
+				decimal(row, 5), decimal(row, 6));
+		return new ScholarshipManualFullRequest.Condition(type, stored.operator(), necessity,
+				stored.value(), stored.max(), quote, labels, List.of(), List.of(),
+				new ConditionCriterionData(CriterionStatus.STRUCTURED, stored.metric(),
+						null, null, null, null, null, null));
 	}
 
 	private Map<String, List<ScholarshipManualFullRequest.Document>> readDocuments(Workbook workbook) {
@@ -218,6 +237,7 @@ public class ScholarshipManualExcelService {
 	private String required(String value) { if (!StringUtils.hasText(value)) throw new CustomException(ErrorCode.INVALID_INPUT); return value; }
 	private List<String> labels(String value) { return value == null ? List.of() : java.util.Arrays.stream(value.split(",")).map(String::trim).filter(StringUtils::hasText).toList(); }
 	private Long number(Row row, int index) { String value=text(row,index); if(value==null)return null; try{return Long.parseLong(value.replace(",",""));}catch(NumberFormatException e){throw new CustomException(ErrorCode.EXCEL_INVALID_NUMBER);} }
+	private java.math.BigDecimal decimal(Row row, int index) { String value=text(row,index); if(value==null)return null; try{return new java.math.BigDecimal(value.replace(",",""));}catch(NumberFormatException e){throw new CustomException(ErrorCode.EXCEL_INVALID_NUMBER);} }
 	private Integer integer(Row row, int index) { Long value=number(row,index); return value==null?null:Math.toIntExact(value); }
 	private LocalDateTime date(Row row, int index) { String value=text(row,index); if(value==null)return null; try{return LocalDateTime.parse(value,DATE);}catch(DateTimeParseException e){throw new CustomException(ErrorCode.EXCEL_INVALID_DATE);} }
 	private <E extends Enum<E>> E enumValue(Class<E> type, String value) { if(value==null)return null; try{return Enum.valueOf(type,value.trim().toUpperCase());}catch(IllegalArgumentException e){throw new CustomException(ErrorCode.INVALID_INPUT);} }

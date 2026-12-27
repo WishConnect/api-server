@@ -31,6 +31,7 @@ import java.util.stream.StreamSupport;
  *
  * <p>{@link #TIMELINE}·{@link #PERIOD_LOCKED} 는 2026-10 에 생겼다. 그 이전 스냅샷에는 키가 없으므로,
  * 한쪽이라도 키가 없으면 "모름"으로 보고 바뀐 필드로 치지 않는다(빈 일정으로 오인해 복구 대상에 올리지 않기 위해).
+ * 대상 학교·검수 상태·자격 잠금과 조건의 단위({@code criterion})는 2026-12 에 생겼고 같은 규칙을 쓴다.
  *
  * <p>비교 전에 정규화한다: 날짜는 초 단위로 자르고(저장 정밀도 차이로 "바뀐 것처럼" 보이는 것을 막는다),
  * 조건·서류는 행 ID 를 뺀다(통합 수정은 조건을 지우고 다시 만들어 ID 가 매번 바뀐다).
@@ -49,6 +50,12 @@ public final class ScholarshipChangeFields {
 	public static final String TIMELINE = "timeline";
 	/** 모집기간 수기 고정(scholarship 객체 안). */
 	public static final String PERIOD_LOCKED = "periodLocked";
+	/** 대상 학교 범위·학교·근거 묶음(scholarship 객체 안). 셋이 함께 바뀌어야 뜻이 맞아 한 필드로 다룬다. */
+	public static final String TARGET_SCHOOL = "targetSchool";
+	/** 자격 데이터 검수 상태와 제한 없음 근거(scholarship 객체 안). */
+	public static final String ELIGIBILITY_STATUS = "eligibilityStatus";
+	public static final String ELIGIBILITY_LOCKED = "eligibilityLocked";
+	private static final String CRITERION = "criterion";
 
 	private static final Map<String, String> LABELS = new LinkedHashMap<>();
 	private static final Set<String> DATE_FIELDS = Set.of("applicationStartAt", "applicationEndAt", "deletedAt");
@@ -83,6 +90,9 @@ public final class ScholarshipChangeFields {
 		LABELS.put(DOCUMENTS, "제출 서류");
 		LABELS.put(TIMELINE, "선발 일정");
 		LABELS.put(PERIOD_LOCKED, "모집기간 수기 고정");
+		LABELS.put(TARGET_SCHOOL, "대상 학교");
+		LABELS.put(ELIGIBILITY_STATUS, "자격 검수 상태");
+		LABELS.put(ELIGIBILITY_LOCKED, "자격 정보 잠금");
 	}
 
 	private static final List<String> ADMIN_FIELDS = List.of("title", "provider", "summary", "description",
@@ -93,10 +103,12 @@ public final class ScholarshipChangeFields {
 			"scholarshipType", RECRUITMENT_STATUS, "applicationStartAt", "applicationEndAt", PERIOD_LOCKED,
 			"selectionCount", "amount", "homepageUrl", "detailUrl", "noticeKind", "combined", "submissionMethod",
 			"submissionChannel", "submissionEvidence", "contact", "essayRequirement", "essayEvidence",
-			"interviewRequirement", "interviewEvidence", CONDITIONS, DOCUMENTS, TIMELINE);
+			"interviewRequirement", "interviewEvidence", TARGET_SCHOOL, CONDITIONS, ELIGIBILITY_STATUS,
+			ELIGIBILITY_LOCKED, DOCUMENTS, TIMELINE);
 
 	/** 나중에 생긴 필드. 옛 스냅샷에 키가 없을 수 있다. */
-	private static final Set<String> LATER_FIELDS = Set.of(TIMELINE, PERIOD_LOCKED);
+	private static final Set<String> LATER_FIELDS = Set.of(TIMELINE, PERIOD_LOCKED, TARGET_SCHOOL,
+			ELIGIBILITY_STATUS, ELIGIBILITY_LOCKED);
 
 	private ScholarshipChangeFields() {
 	}
@@ -143,7 +155,35 @@ public final class ScholarshipChangeFields {
 		if (snapshot == null || snapshot.isNull()) {
 			return false;
 		}
-		return TIMELINE.equals(field) ? snapshot.has(TIMELINE) : snapshot.path("scholarship").has(PERIOD_LOCKED);
+		return TIMELINE.equals(field) ? snapshot.has(TIMELINE) : snapshot.path("scholarship").has(field);
+	}
+
+	/**
+	 * 정규화한 두 값이 같은지. JSON 에서 읽은 수와 객체에서 만든 수의 자료형 차이는 무시한다.
+	 * 한쪽 조건에 단위 기록이 없으면(옛 기록) 단위는 비교하지 않는다.
+	 */
+	public static boolean same(String field, JsonNode a, JsonNode b) {
+		if (CONDITIONS.equals(field) && (lacksCriterion(a) || lacksCriterion(b))) {
+			return sameNode(withoutCriterion(a), withoutCriterion(b));
+		}
+		return sameNode(a, b);
+	}
+
+	private static boolean sameNode(JsonNode a, JsonNode b) {
+		return a.equals((x, y) -> x.isNumber() && y.isNumber()
+				? x.decimalValue().compareTo(y.decimalValue()) : x.equals(y) ? 0 : 1, b);
+	}
+
+	private static boolean lacksCriterion(JsonNode conditions) {
+		return StreamSupport.stream(conditions.spliterator(), false).anyMatch(row -> !row.hasNonNull(CRITERION));
+	}
+
+	private static JsonNode withoutCriterion(JsonNode conditions) {
+		JsonNode copy = conditions.deepCopy();
+		copy.forEach(row -> {
+			if (row instanceof ObjectNode object) object.remove(CRITERION);
+		});
+		return copy;
 	}
 
 	/** {@code before} 와 {@code after} 사이에서 바뀐 필드(카탈로그 순서). */
@@ -153,7 +193,7 @@ public final class ScholarshipChangeFields {
 			if (!recorded(kind, before, field) || !recorded(kind, after, field)) {
 				continue;
 			}
-			if (!value(kind, before, field).equals(value(kind, after, field))) {
+			if (!same(field, value(kind, before, field), value(kind, after, field))) {
 				changed.add(field);
 			}
 		}
@@ -172,10 +212,12 @@ public final class ScholarshipChangeFields {
 			if (TIMELINE.equals(field)) {
 				int rows = changedRows(from, to);
 				parts.add(rows == 0 ? label(field) + " 순서 변경" : label(field) + " " + rows + "건 변경");
+			} else if (ELIGIBILITY_STATUS.equals(field)) {
+				parts.add(label(field) + "(" + text(from.get("dataStatus")) + "→" + text(to.get("dataStatus")) + ")");
 			} else if (from.isArray() || to.isArray()) {
 				parts.add(label(field) + "(" + from.size() + "→" + to.size() + "건)");
 			} else if (RECRUITMENT_STATUS.equals(field) || DELETED.equals(field) || field.endsWith("Requirement")
-					|| "scholarshipType".equals(field) || PERIOD_LOCKED.equals(field)) {
+					|| "scholarshipType".equals(field) || PERIOD_LOCKED.equals(field) || ELIGIBILITY_LOCKED.equals(field)) {
 				parts.add(label(field) + "(" + text(from) + "→" + text(to) + ")");
 			} else {
 				parts.add(label(field));

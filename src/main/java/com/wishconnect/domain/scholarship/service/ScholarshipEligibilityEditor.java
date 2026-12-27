@@ -21,6 +21,7 @@ import com.wishconnect.domain.scholarship.entity.CriterionStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
 import com.wishconnect.domain.scholarship.entity.ScholarshipCondition;
 import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
+import com.wishconnect.domain.scholarship.util.ConditionValueUnits;
 import com.wishconnect.domain.scholarship.util.ScholarshipAnomalies;
 import com.wishconnect.global.exception.CustomDetailException;
 import com.wishconnect.global.exception.CustomException;
@@ -144,7 +145,7 @@ public class ScholarshipEligibilityEditor {
 			}
 			return;
 		}
-		if (metric != null && !metricsOf(type).contains(metric)) {
+		if (metric != null && !ConditionValueUnits.metricsOf(type).contains(metric)) {
 			throw invalid(index, "metric", "조건 유형에 맞지 않는 단위입니다.");
 		}
 		if (condition.getValueInt() != null && metric == null) {
@@ -183,15 +184,6 @@ public class ScholarshipEligibilityEditor {
 			case MAJOR_FIELD, RESTRICTION, SPECIFIC_QUALIFICATION, FINANCIAL_AID_TYPE ->
 					"자동 판정하려면 참조 이름이 하나 이상 있어야 합니다.";
 			default -> "자동 판정을 지원하지 않는 유형입니다. 자동 판정 불가로 표시하세요.";
-		};
-	}
-
-	private static Set<Metric> metricsOf(ConditionType type) {
-		return switch (type) {
-			case INCOME_CRITERIA -> Set.of(Metric.INCOME_BRACKET);
-			case ACADEMIC_CRITERIA -> Set.of(Metric.GPA, Metric.EARNED_CREDITS, Metric.PERCENTILE);
-			case GRADE_LEVEL -> Set.of(Metric.GRADE_YEAR, Metric.SEMESTER);
-			default -> Set.of();
 		};
 	}
 

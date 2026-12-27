@@ -16,6 +16,7 @@ import com.wishconnect.domain.scholarship.dto.AdminScholarshipEditSnapshot;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
 import com.wishconnect.domain.scholarship.entity.ScholarshipType;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.repository.ScholarshipRepository;
 import com.wishconnect.domain.scholarship.service.ScholarshipChangeFields.Kind;
 import java.time.LocalDate;
@@ -118,6 +119,24 @@ class ScholarshipFieldRestorerTest {
 
 		restorer.restore(Kind.AGGREGATE, ID, recorded, Set.of("periodLocked"));
 		assertThat(scholarship.isPeriodLocked()).isFalse();
+	}
+
+	@Test
+	@DisplayName("대상 학교 키가 없는 옛 스냅샷으로는 지금 대상 학교·상태·잠금을 바꾸지 않고, 새 스냅샷은 고른 것만 넘긴다")
+	void restoresEligibilityOnlyWhenRecorded() {
+		Set<String> chosen = Set.of("targetSchool", "eligibilityStatus", "eligibilityLocked");
+		ObjectNode old = (ObjectNode) oldSnapshot();
+		((ObjectNode) old.get("scholarship")).remove(chosen);
+		restorer.restore(Kind.AGGREGATE, ID, old, chosen);
+		verify(aggregateStore, never()).restoreEligibilityFromSnapshot(any(), any(), any(), any());
+
+		ObjectNode recorded = (ObjectNode) oldSnapshot();
+		((ObjectNode) recorded.get("scholarship")).set("targetSchool", objectMapper.valueToTree(
+				new AdminScholarshipDetailResponse.TargetSchoolData(TargetSchoolScope.NATIONWIDE, List.of(), "전국")));
+		restorer.restore(Kind.AGGREGATE, ID, recorded, Set.of("targetSchool", "eligibilityLocked"));
+		verify(aggregateStore).restoreEligibilityFromSnapshot(ID,
+				new AdminScholarshipDetailResponse.TargetSchoolData(TargetSchoolScope.NATIONWIDE, List.of(), "전국"),
+				null, false);
 	}
 
 	@Test
