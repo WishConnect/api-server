@@ -64,7 +64,7 @@ public final class ConditionCriterionParser {
 	/** 지원구간과 다른 소득 기준. 함께 있으면 구간만으로 판정하지 않는다. */
 	private static final Pattern OTHER_INCOME = Pattern.compile("중위 ?소득|%|퍼센트|수급|차상위|한부모");
 
-	private static final String SCALE_NOTE = "(?: ?/ ?\\d(?:\\.\\d{1,2})?| ?\\([^)]{0,15}만점[^)]{0,6}\\))?";
+	private static final String SCALE_NOTE = "(?: ?/ ?\\d(?:\\.\\d{1,2})?| ?\\([^)]{0,15}만점[^)]{0,6}\\)| ?\\((?![^)]*(?:권장|우대|희망|가산))[^)\\d]{1,20}\\))?";
 	private static final Pattern GPA = Pattern.compile(
 			"(?<![\\d.])(\\d)[.,](\\d{1,2})(?!\\d) ?점?" + SCALE_NOTE + " ?점? ?(이상|이하|미만|초과)");
 	private static final Pattern SCALE = Pattern.compile(
@@ -72,6 +72,9 @@ public final class ConditionCriterionParser {
 	private static final Pattern CREDITS = Pattern.compile("(?<![\\d.])(\\d{1,3}) ?학점 ?(?:을 ?)?(이상|이하|미만|초과)");
 	private static final Pattern PERCENTILE = Pattern.compile(
 			"백분위[^\\d]{0,10}(\\d{1,3})(?![\\d.]) ?(?:점|%)? ?(이상|이하|미만|초과)");
+	/** 읽지 못하고 남은 성적 수치. 있으면 읽은 수치만으로 판정하면 안 된다. */
+	private static final Pattern UNREAD_SCORE = Pattern.compile(
+			"(?<![\\d.])\\d\\.\\d{1,2}(?![\\d.])|(?:평점|평균|성적|백분위)[^\\d]{0,10}\\d");
 	private static final Pattern PERIOD = Pattern.compile("(직전 ?(?:정규 ?)?학기|직전학년도? ?\\d학기)|누적|전체 ?(?:학기|평점|성적)|총 ?평점");
 
 	private static final Pattern YEAR_RANGE = Pattern.compile(
@@ -133,7 +136,7 @@ public final class ConditionCriterionParser {
 		List<Clause> clauses = new ArrayList<>();
 		switch (type) {
 			case INCOME_CRITERIA -> ambiguous |= income(buffer, clauses);
-			case ACADEMIC_CRITERIA -> academic(buffer, clauses);
+			case ACADEMIC_CRITERIA -> ambiguous |= academic(buffer, clauses);
 			case GRADE_LEVEL -> ambiguous |= grade(buffer, clauses);
 			default -> { }
 		}
@@ -207,7 +210,8 @@ public final class ConditionCriterionParser {
 		}
 	}
 
-	private static void academic(StringBuilder buffer, List<Clause> clauses) {
+	/** @return 읽지 못한 성적 수치가 남아 있으면 true */
+	private static boolean academic(StringBuilder buffer, List<Clause> clauses) {
 		Matcher gpa = GPA.matcher(buffer.toString());
 		while (gpa.find()) {
 			String fraction = gpa.group(2);
@@ -221,6 +225,7 @@ public final class ConditionCriterionParser {
 		count(buffer, clauses, PERCENTILE, Metric.PERCENTILE, 100);
 		count(buffer, clauses, CREDITS, Metric.EARNED_CREDITS, 250);
 		blank(buffer, SCALE);
+		return UNREAD_SCORE.matcher(buffer).find();
 	}
 
 	private static void count(StringBuilder buffer, List<Clause> clauses, Pattern pattern, Metric metric, int limit) {
