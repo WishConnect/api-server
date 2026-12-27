@@ -85,6 +85,24 @@ class ConditionCriterionParserTest {
 	}
 
 	@Test
+	@DisplayName("숫자 뒤에 괄호 설명이 있어도 평점을 읽고, 못 읽은 성적이 남으면 자동 판정하지 않는다")
+	void neverSilentlyDropsGpa() {
+		assertThat(ConditionCriterionParser.parseNumeric(ConditionType.ACADEMIC_CRITERIA,
+				"직전학기 취득학점수가 12학점 이상이고 직전학기 평점이 2.0(취득학점 포기전 평점)이상인 학생", false))
+				.allSatisfy(numeric -> assertThat(numeric.status()).isEqualTo(CriterionStatus.STRUCTURED))
+				.extracting(numeric -> numeric.metric().name(), ConditionCriterionParser.Numeric::value)
+				.containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("GPA", 200),
+						org.assertj.core.groups.Tuple.tuple("EARNED_CREDITS", 12));
+
+		for (String text : List.of("12학점 이상 이수, 평점은 2.0(1회에 한해 1.75 인정) 이상",
+				"12학점 이상 이수, 평점 3.0(권장) 이상", "12학점 이상 이수하고 평점 3점 이상")) {
+			assertThat(ConditionCriterionParser.parseNumeric(ConditionType.ACADEMIC_CRITERIA, text, false))
+					.as(text).allSatisfy(numeric ->
+							assertThat(numeric.status()).isEqualTo(CriterionStatus.UNSUPPORTED));
+		}
+	}
+
+	@Test
 	@DisplayName("거주 조건은 주체·기준·기간을 나누고, 하나라도 모르면 자동 판정하지 않는다")
 	void residence() {
 		assertThat(ConditionCriterionParser.parseResidence("본인이 서울특별시에 1년 이상 거주", List.of("서울"), true))
