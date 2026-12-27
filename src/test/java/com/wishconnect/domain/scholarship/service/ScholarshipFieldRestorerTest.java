@@ -168,6 +168,6 @@ class ScholarshipFieldRestorerTest {
 				LocalDateTime.of(2026, 9, 1, 0, 0), LocalDateTime.of(2026, 9, 30, 23, 59), null, null,
 				true, true, "MANUAL", null, null, null, false, null, null, null, null, null, null, null, null,
                 LocalDateTime.of(2026, 8, 1, 0, 0), LocalDateTime.of(2026, 9, 1, 0, 0), null, periodLocked, false, false, List.of(), null, null, false, null);
-		return new AdminScholarshipDetailResponse(data, List.of(), List.of(), List.of(), timeline, List.of(), null);
+		return new AdminScholarshipDetailResponse(data, List.of(), List.of(), List.of(), timeline, List.of(), null, null);
 	}
 }

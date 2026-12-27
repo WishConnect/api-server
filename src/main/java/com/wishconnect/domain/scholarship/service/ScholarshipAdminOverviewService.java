@@ -74,6 +74,7 @@ public class ScholarshipAdminOverviewService {
 	private final ImageStorageService imageStorageService;
 	private final com.wishconnect.domain.user.repository.UserRepository userRepository;
 	private final ScholarshipReviewHoldService reviewHoldService;
+	private final TargetSchoolSuggester targetSchoolSuggester;
 
 	public AdminOverviewResponse overview() {
 		Map<String, Long> posterCountBySource = posterCountBySource();
@@ -223,7 +224,8 @@ public class ScholarshipAdminOverviewService {
 		return new AdminScholarshipDetailResponse(scholarshipData(scholarship), raw, conditions, documents, timeline,
 				images,
 				RecruitmentStatusCheck.of(scholarship.getRecruitmentStatus(), scholarship.getApplicationStartAt(),
-						scholarship.getApplicationEndAt(), LocalDateTime.now()));
+						scholarship.getApplicationEndAt(), LocalDateTime.now()),
+				targetSchoolSuggester.suggest(scholarship));
 	}
 
 	public Page<AdminRawFailureResponse> failures(String keyword, String source, ParseStatus status,

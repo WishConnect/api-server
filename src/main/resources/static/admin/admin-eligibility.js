@@ -88,10 +88,11 @@
 	/* ================================================================== 대상 학교·검수 상태 */
 
 	/** 상세 패널 구역. */
-	function detailHtml(s) {
+	function detailHtml(s, suggestion) {
 		const target = s.targetSchool || {scope: 'UNKNOWN', schools: []}, status = s.eligibilityStatus || {};
 		return '<div class="detail-section"><h3>대상 학교·자격 검수</h3><dl class="kv">' +
-			'<dt>대상 학교</dt><dd>' + badge('targetSchoolScope', target.scope) + ' ' + esc((target.schools || []).map(x => x.name).join(', ')) + '</dd>' +
+			'<dt>대상 학교</dt><dd>' + badge('targetSchoolScope', target.scope) + ' ' + esc((target.schools || []).map(x => x.name).join(', ')) +
+				(suggestion ? '<br><span class="text-sm">제안: ' + esc(suggestion.school.name) + ' (교내 공고의 게시 대학). [통합 수정]에서 지정할 수 있습니다.</span>' : '') + '</dd>' +
 			'<dt>근거 문장</dt><dd>' + esc(target.evidence || '-') + '</dd>' +
 			'<dt>공고를 올린 대학</dt><dd>' + esc(s.postingSchoolName || '-') + '</dd>' +
 			'<dt>자격 상태</dt><dd>' + badge('eligibilityStatus', status.dataStatus) +
@@ -101,8 +102,8 @@
 
 	const editors = new WeakMap();
 
-	/** 편집 구역을 slot 에 그린다. s 는 상세 응답의 scholarship(새 등록이면 빈 객체). */
-	function mount(slot, s = {}) {
+	/** 편집 구역을 slot 에 그린다. s 는 상세 응답의 scholarship(새 등록이면 빈 객체), suggestion 은 targetSchoolSuggestion. */
+	function mount(slot, s = {}, suggestion = null) {
 		const target = s.targetSchool || {scope: 'UNKNOWN', schools: [], evidence: null}, status = s.eligibilityStatus || {};
 		const initial = {scope: target.scope, ids: (target.schools || []).map(x => x.id), evidence: target.evidence || ''};
 		const schools = new Map((target.schools || []).map(x => [x.id, x.name]));
@@ -111,6 +112,9 @@
 			tip('지원할 수 있는 학생의 학교입니다. 공고를 올린 학교와 다를 수 있습니다. 미확인이면 공개할 수 없습니다.') + '</h3><span>' +
 			(status.dataStatus ? badge('eligibilityStatus', status.dataStatus) : '') + (s.eligibilityLocked ? ' <span class="badge b-brand">잠김</span>' : '') + '</span></div>' +
 			(s.postingSchoolName ? '<p class="field-help">공고를 올린 대학: ' + esc(s.postingSchoolName) + ' (참고용이며 대상 학교로 쓰지 않습니다)</p>' : '') +
+			(suggestion ? '<div class="notice neutral" data-e="suggestion">교내 공고인데 원문에서 대상 학교를 확인하지 못했습니다. 게시 대학: <b>' + esc(suggestion.school.name) +
+				'</b>. 대상 학교로 지정할까요? <button type="button" class="btn btn-sm" data-e="accept">' + esc(suggestion.school.name) + '로 지정</button>' +
+				'<br><span class="text-sm">누르면 아래 칸에 채워지고, 저장해야 적용됩니다. 다른 학교 학생도 받는 공고라면 직접 고르세요.</span></div>' : '') +
 			'<div class="form-grid"><div class="form-field"><label>대상 학교 범위</label><select class="select" data-e="scope">' + options('targetSchoolScope', target.scope) + '</select></div>' +
 			'<div class="form-field wide" data-e="picker"><label>대상 학교</label><div class="badges" data-e="chips"></div>' +
 				'<div class="actions"><input class="input" data-e="keyword" type="search" placeholder="학교 이름 검색">' +
@@ -127,6 +131,7 @@
 
 		function refresh() {
 			q('picker').hidden = q('scope').value !== 'SPECIFIC';
+			if (suggestion) q('suggestion').hidden = q('scope').value !== 'UNKNOWN';
 			const unlock = q('unlock');
 			if (unlock) q('completed').disabled = unlock.checked;
 			if (unlock && unlock.checked) q('completed').checked = false;
@@ -152,6 +157,13 @@
 			if (add) schools.set(Number(add.dataset.schoolAdd), add.dataset.name);
 			if (remove) schools.delete(Number(remove.dataset.schoolRemove));
 			if (add || remove) refresh();
+		};
+		if (suggestion) q('accept').onclick = () => {
+			q('scope').value = 'SPECIFIC';
+			schools.clear();
+			schools.set(suggestion.school.id, suggestion.school.name);
+			if (!q('evidence').value.trim()) q('evidence').value = suggestion.evidence;
+			refresh();
 		};
 		q('search').onclick = search;
 		q('keyword').onkeydown = event => {
