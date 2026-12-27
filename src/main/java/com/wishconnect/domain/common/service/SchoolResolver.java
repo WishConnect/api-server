@@ -3,6 +3,8 @@ package com.wishconnect.domain.common.service;
 import com.wishconnect.domain.common.entity.School;
 import com.wishconnect.domain.common.repository.SchoolRepository;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -56,6 +58,42 @@ public class SchoolResolver {
 					name, matched.size());
 		}
 		return null;
+	}
+
+	private static final Pattern CAMPUS = Pattern.compile(
+			"^(.+?대(?:학교)?) ?(?:\\( ?([가-힣A-Za-z]+?) ?(?:캠퍼스)? ?\\)|([가-힣A-Za-z]+?) ?캠퍼스)$");
+
+	/**
+	 * 공고 본문에 적힌 학교명을 찾는다. {@link #byName} 에 더해 캠퍼스 표기를 푼다.
+	 *
+	 * <p>마스터가 캠퍼스를 따로 가진 학교만 캠퍼스를 구분한다. "경희대학교(국제)" 처럼 마스터에 한 학교로
+	 * 들어 있으면 프로필로도 캠퍼스를 알 수 없어, 그 학교 전체로 넓히지 않고 해석하지 않는다.
+	 */
+	public School byNoticeName(String name) {
+		School school = byName(name);
+		if (school != null || !StringUtils.hasText(name)) {
+			return school;
+		}
+		Matcher matcher = CAMPUS.matcher(name.trim());
+		if (!matcher.matches()) {
+			return null;
+		}
+		String base = normalize(matcher.group(1));
+		String baseFull = base + "학교";
+		String campus = matcher.group(2) != null ? matcher.group(2) : matcher.group(3);
+		List<School> campuses = schoolRepository.findAll().stream()
+				.filter(candidate -> {
+					String candidateName = candidate.getName().replaceAll("\\s+", "");
+					return !normalize(candidateName).equals(base) && candidateName.startsWith(baseFull);
+				})
+				.toList();
+		List<School> named = campuses.stream().filter(candidate -> candidate.getName().contains(campus)).toList();
+		if (!named.isEmpty()) {
+			return named.size() == 1 ? named.get(0) : null;
+		}
+		School main = byName(matcher.group(1));
+		boolean mainCampus = main != null && main.getRegion() != null && main.getRegion().getName().equals(campus);
+		return mainCampus && !campuses.isEmpty() ? main : null;
 	}
 
 	/**

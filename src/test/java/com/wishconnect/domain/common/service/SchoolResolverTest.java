@@ -1,5 +1,7 @@
 package com.wishconnect.domain.common.service;
 
+import com.wishconnect.domain.common.entity.Region;
+import static org.mockito.ArgumentMatchers.any;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 
@@ -83,5 +85,23 @@ class SchoolResolverTest {
 	void nullWhenBlank() {
 		assertThat(resolver.byName(null)).isNull();
 		assertThat(resolver.byName("  ")).isNull();
+	}
+
+	@Test
+	@DisplayName("마스터가 캠퍼스를 따로 가진 학교만 캠퍼스 표기를 푼다")
+	void campusNotation() {
+		Region seoul = Region.builder().name("서울").build();
+		School main = School.builder().name("건국대학교").region(seoul).build();
+		School glocal = School.builder().name("건국대학교(글로컬)").build();
+		School kyunghee = School.builder().name("경희대학교").region(seoul).build();
+		given(schoolRepository.findFirstByName(any())).willReturn(Optional.empty());
+		given(schoolRepository.findAll()).willReturn(List.of(main, glocal, kyunghee));
+
+		assertThat(resolver.byNoticeName("건국대학교")).isSameAs(main);
+		assertThat(resolver.byNoticeName("건국대학교(서울)")).isSameAs(main);
+		assertThat(resolver.byNoticeName("건국대학교 글로컬캠퍼스")).isSameAs(glocal);
+		assertThat(resolver.byNoticeName("건국대학교(부산)")).isNull();
+		assertThat(resolver.byNoticeName("경희대학교(국제)")).isNull();
+		assertThat(resolver.byNoticeName("경희대학교(서울)")).isNull();
 	}
 }

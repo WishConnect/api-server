@@ -70,7 +70,7 @@ public class UnivNoticeLlmParser {
 	private static final int MAX_CONDITIONS = 12;
 
 	/** 조건 원문 최대 길이. 길면 조건과 무관한 내용이 섞여 들어온다. */
-	private static final int MAX_SNIPPET_CHARS = 300;
+	public static final int MAX_SNIPPET_CHARS = 300;
 
 	/**
 	 * 파서 전용 응답 토큰 상한.
@@ -98,7 +98,7 @@ public class UnivNoticeLlmParser {
 	 * 제목 판별 기준과 제목 동봉 · 자소서/면접 판단 · 공지 종류(RECRUITMENT/RESULT/GUIDE) ·
 	 * 통합 공고 · 제출 방식과 경로 · FINANCIAL_AID_TYPE 정의 축소.
 	 */
-    public static final String PROMPT_VERSION = "v8";
+    public static final String PROMPT_VERSION = "v9";
 
 
 	/** 프롬프트에 나열한 조건 유형과 스키마 enum 이 어긋나지 않도록 한 곳에서 만든다. */
@@ -126,7 +126,8 @@ public class UnivNoticeLlmParser {
 					"submissionMethod", "submissionChannel", "submissionEvidence", "essayRequirement",
 					"essayEvidence", "interviewRequirement", "interviewEvidence", "applicationStart",
 					"applicationEnd", "periodEvidence", "selectionCount", "amount", "summary",
-                    "documents", "conditions", "contact", "timeline"),
+                    "documents", "conditions", "contact", "timeline",
+					"targetSchoolScope", "targetSchoolNames", "targetSchoolEvidence", "noRestrictionsEvidence"),
 			"properties", buildProperties());
 
 	private static Map<String, Object> buildProperties() {
@@ -173,6 +174,12 @@ public class UnivNoticeLlmParser {
                 "type", "object", "additionalProperties", false,
                 "required", List.of("stageCode", "dateType", "startDate", "endDate", "dateText", "note", "evidence"),
                 "properties", timeline)));
+		// 유니온 한도(16개)를 늘리지 않도록 null 대신 UNKNOWN·빈 배열·빈 문자열로 "없음"을 받는다.
+		properties.put("targetSchoolScope", Map.of("type", "string", "enum",
+				List.of("UNKNOWN", "SPECIFIC", "PARTIAL", "NATIONWIDE")));
+		properties.put("targetSchoolNames", Map.of("type", "array", "items", Map.of("type", "string")));
+		properties.put("targetSchoolEvidence", blankable());
+		properties.put("noRestrictionsEvidence", blankable());
 		return properties;
 	}
 
@@ -206,7 +213,8 @@ public class UnivNoticeLlmParser {
 
 	/** 스키마에서 빈 문자열로 "없음"을 받는 칸. 읽을 때 null 로 바꿔 이전과 같은 의미로 넘긴다. */
 	private static final Set<String> BLANK_AS_NULL = Set.of(
-			"periodEvidence", "submissionEvidence", "essayEvidence", "interviewEvidence");
+			"periodEvidence", "submissionEvidence", "essayEvidence", "interviewEvidence",
+			"targetSchoolEvidence", "noRestrictionsEvidence");
 	private static final Set<String> TIMELINE_BLANK_AS_NULL = Set.of("dateText", "note");
 
 	/** 빈 문자열 → null. 스키마 한도 때문에 바꾼 칸만 되돌린다. */
@@ -308,7 +316,11 @@ public class UnivNoticeLlmParser {
 			  "documents": [문자열],
 			  "conditions": [{"type": 문자열, "evidence": 문자열, "necessity": "REQUIRED"|"PREFERRED",
 			                  "refLabels": [문자열], "operator": 문자열|null,
-			                  "valueInt": 정수|null, "valueIntMax": 정수|null}]
+			                  "valueInt": 정수|null, "valueIntMax": 정수|null}],
+			  "targetSchoolScope": "UNKNOWN"|"SPECIFIC"|"PARTIAL"|"NATIONWIDE",
+			  "targetSchoolNames": [문자열],
+			  "targetSchoolEvidence": 문자열(없으면 ""),
+			  "noRestrictionsEvidence": 문자열(없으면 "")
 			}
 
 			절대 규칙:
@@ -399,6 +411,19 @@ public class UnivNoticeLlmParser {
 			  값을 REQUIRED·CONDITIONAL·NOT_REQUIRED 로 정했으면 반드시 채운다. 인용할 문장이
 			  없으면 판단을 null 로 되돌린다.
 
+			- targetSchoolScope: <어느 대학 학생이> 지원할 수 있는가. 공고를 올린 곳이나 운영기관이 아니다.
+			  SPECIFIC    이름이 적힌 학교 학생만 — "건국대학교 재학생", "본교 재학생"
+			  PARTIAL     일부 대학 묶음 — "서울 소재 대학 재학생", "국공립대 재학생", "4년제 대학 재학생"
+			  NATIONWIDE  모든 대학 — "전국 대학생", "국내 대학 재학생"
+			  UNKNOWN     원문에 학교 범위가 없거나 애매하다
+			  학교 제한 문구가 없다고 NATIONWIDE 로 두지 마라. UNKNOWN 이다.
+			  "건국대학교 장학복지팀" 처럼 부서·문의처·제출처에 나온 학교는 근거가 아니다.
+			- targetSchoolNames: SPECIFIC 일 때 받을 수 있는 학교를 원문 표기 그대로 전부 적는다.
+			  캠퍼스 표기도 빼지 않는다. "본교" 라고만 쓰여 있으면 빈 배열로 둔다.
+			- targetSchoolEvidence: 위 판단의 근거가 된 원문 문장을 그대로 인용한다. 없으면 UNKNOWN 이다.
+			- noRestrictionsEvidence: 자격 제한이 없다고 <명시한> 원문 문장만 인용한다("지원자격 제한 없음",
+			  "대학생 누구나 지원 가능"). 자격이 안 적혀 있을 뿐이면 "" 다.
+
 			conditions 의 type 은 아래 중 하나만 쓴다. 해당 없으면 그 조건을 넣지 마라.
 			- INCOME_CRITERIA: 소득분위·학자금 지원구간·기초생활·차상위 등 경제 요건
 			- ACADEMIC_CRITERIA: 평점·백분위·이수학점 등 성적 요건
@@ -408,7 +433,8 @@ public class UnivNoticeLlmParser {
 			- SPECIFIC_QUALIFICATION: 한부모·장애·다문화·국가유공·봉사·수상·자격증 등 특수 자격
 			- RESTRICTION: 지원 제한 (중복수혜 불가, 휴학생 제외, 기수혜자 제외 등)
 			- RECOMMENDATION_REQUIRED: 지도교수·학교장 추천 등 추천이 필요한 요건
-			- UNIVERSITY_TYPE: 대학 구분 요건 (4년제·전문대·대학원·해외대학 등)
+			- UNIVERSITY_TYPE: 대학 구분 요건 (4년제·전문대·대학원·해외대학 등).
+			  "건국대학교 재학생" 처럼 학교 이름만 있는 요건은 targetSchoolScope 에만 적는다.
 			- FINANCIAL_AID_TYPE: 이 장학금이 <무엇을 지원하는가> (등록금·생활비·해외연수·창업·취업 등).
 			  <무엇을 해야 하는가>는 여기가 아니다. 아래는 자격 요건이므로 다른 유형으로 분류한다.
 			    "국가장학금 신청자"      → RESTRICTION (신청 절차를 밟아야 지원 가능)
@@ -441,7 +467,8 @@ public class UnivNoticeLlmParser {
 
 			operator/valueInt/valueIntMax: 수치 기준이 있는 조건만 채운다. 없으면 전부 null.
 			- INCOME_CRITERIA: 분위 숫자(1~10). "N분위 이하" -> LTE, valueInt N.
-			- ACADEMIC_CRITERIA: 평점은 100배 정수(2.75 -> 275, 4.5 만점). "이상" -> GTE.
+			- ACADEMIC_CRITERIA: 평점은 100배 정수(2.75 -> 275). 이수학점·백분위는 적힌 숫자 그대로.
+			  "이상" -> GTE. 만점과 "직전학기"·"누적" 이 적혀 있으면 evidence 에 함께 인용한다.
             - GRADE_LEVEL: 학기 단위. "대학N~M학기" -> BETWEEN. "N학년"은 학기로 2N-1~2N.
               "N학년 이상" -> GTE, valueInt 2N-1.
             - 숫자가 evidence 안에 실제로 있어야 한다. 없으면 null 로 둔다. 추측 금지.
@@ -454,6 +481,7 @@ public class UnivNoticeLlmParser {
 			    "근무기간 : 2026.9.1.~2027.2.28."     → 넣지 않는다
 			    "시급 10,320원, 주 최대 20시간"        → 넣지 않는다
 			    "물리학과 재학생"                       → MAJOR_FIELD (이건 자격이다)
+			- evidence 뒤에 "또는"·"단,"·"제외" 가 이어지면 그 부분까지 함께 인용한다. 뜻이 달라진다.
 			- 한 문장에 조건이 둘이면(예: "3학년 이상, 평점 3.0 이상") 유형별로 나눠 각각 넣는다.
 			  이때 evidence 는 각 조건이 포함된 본문 문장을 인용하면 된다.
 			- 같은 조건을 여러 번 넣지 마라. 최대 12개.
@@ -1127,6 +1155,13 @@ public class UnivNoticeLlmParser {
 		return resolved;
 	}
 
+
+	/** 저장하지 못하고 버린 조건이 있는지. 있으면 저장된 조건만으로 자격을 확정할 수 없다. */
+	public boolean hasDroppedConditions(ParsedNotice notice, String bodyText) {
+		return notice.safeConditions().size() > MAX_CONDITIONS || notice.safeConditions().stream()
+				.anyMatch(condition -> parseConditionType(condition.type()) == null
+						|| !isEvidenceGrounded(condition.evidence(), bodyText));
+	}
 
 	/**
 	 * 자격요건인지 우대사항인지 읽는다. 알 수 없는 값은 {@code REQUIRED} 로 둔다 —

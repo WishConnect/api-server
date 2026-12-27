@@ -56,8 +56,28 @@ public record ParsedNotice(
 		List<String> documents,
 		List<Condition> conditions,
         String contact,
-        List<Timeline> timeline
+        List<Timeline> timeline,
+		/** UNKNOWN / SPECIFIC / PARTIAL / NATIONWIDE. 예전 결과에는 없어 null 이다. */
+		String targetSchoolScope,
+		List<String> targetSchoolNames,
+		/** 대상 학교 범위의 근거가 된 원문 문장. */
+		String targetSchoolEvidence,
+		/** 자격 제한이 없다고 밝힌 원문 문장. */
+		String noRestrictionsEvidence
 ) {
+
+	/** 대상 학교를 묻지 않던 때의 호출자와의 호환성. */
+	public ParsedNotice(String title, String provider, String scholarshipType, String applicationStart,
+			String applicationEnd, String periodEvidence, Integer selectionCount, Long amount, String summary,
+			String noticeKind, Boolean combined, String submissionMethod, String submissionChannel,
+			String submissionEvidence, String essayRequirement, String essayEvidence,
+			String interviewRequirement, String interviewEvidence, List<String> documents,
+			List<Condition> conditions, String contact, List<Timeline> timeline) {
+		this(title, provider, scholarshipType, applicationStart, applicationEnd, periodEvidence, selectionCount,
+				amount, summary, noticeKind, combined, submissionMethod, submissionChannel, submissionEvidence,
+				essayRequirement, essayEvidence, interviewRequirement, interviewEvidence, documents, conditions,
+				contact, timeline, null, null, null, null);
+	}
 
     /** 예전 파싱 결과와 기존 호출자의 호환성. 일정 필드가 없으면 자동 삭제하지 않는다. */
     public ParsedNotice(String title, String provider, String scholarshipType, String applicationStart,
@@ -126,6 +146,10 @@ public record ParsedNotice(
 
 	public List<String> safeDocuments() {
 		return documents == null ? List.of() : documents;
+	}
+
+	public List<String> safeTargetSchoolNames() {
+		return targetSchoolNames == null ? List.of() : targetSchoolNames;
 	}
 
 	public List<Condition> safeConditions() {

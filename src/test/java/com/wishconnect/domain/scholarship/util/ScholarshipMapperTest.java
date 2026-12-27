@@ -74,4 +74,29 @@ class ScholarshipMapperTest {
 		scholarship.refineApiDeadline(LocalDateTime.of(2026, 12, 15, 16, 0));
 		assertThat(scholarship.getApplicationEndAt()).isEqualTo("2026-12-15T17:00:00");
 	}
+
+	@Test
+	void conditionsKeepTheirUnitOrStayUnsupported() {
+		var item = new ObjectMapper().createObjectNode()
+				.put("상품명", "단위 확인").put("학년구분", "대학2학기/대학3학기/대학4학기")
+				.put("성적기준 상세내용", "직전학기 12학점 이상 이수").put("소득기준 상세내용", "기준 중위소득 150% 이하")
+				.put("지역거주여부 상세내용", "경기도에 3년 이상 거주");
+		var properties = new ScholarshipApiProperties(null, null, null, null, "key", "KOSAF_SCHOLARSHIP", null, 1, 1);
+		var mapper = new ScholarshipMapper();
+
+		var conditions = mapper.toConditions(mapper.toScholarship(item, null, properties), item);
+
+		assertThat(conditions).allSatisfy(condition -> {
+			assertThat(condition.getCriterionStatus()).isNotNull();
+			assertThat(condition.getValueInt() == null || condition.getMetric() != null).isTrue();
+		});
+		assertThat(conditions).extracting(condition -> condition.getConditionType().name(),
+				condition -> condition.getMetric() == null ? null : condition.getMetric().name(),
+				condition -> condition.getValueInt(), condition -> condition.getResidenceMinMonths())
+				.containsExactlyInAnyOrder(
+						org.assertj.core.groups.Tuple.tuple("GRADE_LEVEL", "SEMESTER", 2, null),
+						org.assertj.core.groups.Tuple.tuple("ACADEMIC_CRITERIA", "EARNED_CREDITS", 12, null),
+						org.assertj.core.groups.Tuple.tuple("INCOME_CRITERIA", null, null, null),
+						org.assertj.core.groups.Tuple.tuple("REGION_RESIDENCY", null, null, 36));
+	}
 }

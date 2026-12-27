@@ -3,13 +3,13 @@ package com.wishconnect.domain.scholarship.util;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.wishconnect.domain.scholarship.config.ScholarshipApiProperties;
 import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
-import com.wishconnect.domain.scholarship.entity.ConditionOperator;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
 import com.wishconnect.domain.scholarship.entity.ScholarshipCondition;
 import com.wishconnect.domain.scholarship.entity.ScholarshipDocument;
 import com.wishconnect.domain.scholarship.entity.ScholarshipType;
+import com.wishconnect.domain.scholarship.service.StructuredConditionFactory;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -20,8 +20,6 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -34,12 +32,6 @@ import org.springframework.util.StringUtils;
 @Component
 public class ScholarshipMapper {
 
-	private static final Pattern INCOME_PERCENT_PATTERN = Pattern.compile("중위소득\\s*(\\d+)\\s*%");
-	private static final Pattern AID_SECTION_PATTERN = Pattern.compile("(\\d+)\\s*구간");
-	private static final Pattern GPA_PATTERN = Pattern.compile("(?:성적\\s*평균|평점\\s*평균|평균|학점|성적이?)\\s*(\\d+(?:\\.\\d+)?)\\s*(?:점)?\\s*(?:/\\s*\\d+(?:\\.\\d+)?)?\\s*이상|(\\d+\\.\\d+)\\s*점\\s*이상");
-	private static final Pattern CREDIT_PATTERN = Pattern.compile("(\\d+)\\s*학점\\s*이상");
-	private static final Pattern RESIDENCY_YEAR_PATTERN = Pattern.compile("(\\d+)\\s*년\\s*이상");
-	private static final Pattern SEMESTER_PATTERN = Pattern.compile("대학\\s*(\\d+)\\s*학기");
 
 	public Scholarship toScholarship(
 		JsonNode item,
@@ -163,10 +155,10 @@ public class ScholarshipMapper {
 		List<ScholarshipCondition> conditions = new ArrayList<>();
 		addCondition(conditions, scholarship, ConditionType.UNIVERSITY_TYPE, readText(item, "대학구분"));
 		addCondition(conditions, scholarship, ConditionType.MAJOR_FIELD, readText(item, "학과구분"));
-		addGradeLevelCondition(conditions, scholarship, readText(item, "학년구분"));
-		addAcademicCondition(conditions, scholarship, readText(item, "성적기준 상세내용"));
-		addIncomeCondition(conditions, scholarship, readText(item, "소득기준 상세내용"));
-		addRegionResidencyCondition(conditions, scholarship, readText(item, "지역거주여부 상세내용"));
+		addCondition(conditions, scholarship, ConditionType.GRADE_LEVEL, readText(item, "학년구분"));
+		addCondition(conditions, scholarship, ConditionType.ACADEMIC_CRITERIA, readText(item, "성적기준 상세내용"));
+		addCondition(conditions, scholarship, ConditionType.INCOME_CRITERIA, readText(item, "소득기준 상세내용"));
+		addCondition(conditions, scholarship, ConditionType.REGION_RESIDENCY, readText(item, "지역거주여부 상세내용"));
 		addCondition(conditions, scholarship, ConditionType.SPECIFIC_QUALIFICATION, readText(item, "특정자격 상세내용"));
 		addCondition(conditions, scholarship, ConditionType.RESTRICTION, readText(item, "자격제한 상세내용"));
 		addCondition(conditions, scholarship, ConditionType.FINANCIAL_AID_TYPE, readText(item, "학자금유형구분"));
@@ -187,14 +179,9 @@ public class ScholarshipMapper {
 		if (!StringUtils.hasText(value) || isEmptyValue(value)) {
 			return;
 		}
-		conditions.add(ScholarshipCondition.builder()
-			.scholarship(scholarship)
-			.conditionType(conditionType)
-			.operator(ConditionOperator.EQ)
-			.necessity(necessityOf(conditionType))
-			.valueString(cleanText(value))
-			.autoExtracted(false)
-			.build());
+		// 참조(지역·전공·특수 자격)는 ConditionRefBackfillService 가 나중에 채운다.
+		conditions.addAll(StructuredConditionFactory.create(scholarship, conditionType, cleanText(value),
+			necessityOf(conditionType), false, true));
 	}
 
 	/**
@@ -208,123 +195,6 @@ public class ScholarshipMapper {
 		return conditionType == ConditionType.FINANCIAL_AID_TYPE
 			? ConditionNecessity.PREFERRED
 			: ConditionNecessity.REQUIRED;
-	}
-
-	private void addGradeLevelCondition(
-		List<ScholarshipCondition> conditions,
-		Scholarship scholarship,
-		String value
-	) {
-		if (!StringUtils.hasText(value) || isEmptyValue(value)) {
-			return;
-		}
-
-		Integer minSemester = null;
-		Integer maxSemester = null;
-		Matcher matcher = SEMESTER_PATTERN.matcher(value);
-		while (matcher.find()) {
-			int semester = Integer.parseInt(matcher.group(1));
-			minSemester = minSemester == null ? semester : Math.min(minSemester, semester);
-			maxSemester = maxSemester == null ? semester : Math.max(maxSemester, semester);
-		}
-
-		if (value.contains("대학신입생")) {
-			minSemester = minSemester == null ? 1 : Math.min(minSemester, 1);
-			maxSemester = maxSemester == null ? 1 : Math.max(maxSemester, 1);
-		}
-
-		ConditionOperator operator = resolveRangeOperator(minSemester, maxSemester);
-		addCondition(conditions, scholarship, ConditionType.GRADE_LEVEL, value, operator, minSemester, maxSemester);
-	}
-
-	private void addAcademicCondition(
-		List<ScholarshipCondition> conditions,
-		Scholarship scholarship,
-		String value
-	) {
-		if (!StringUtils.hasText(value) || isEmptyValue(value)) {
-			return;
-		}
-
-		Integer minimumGpa = parseScaledDecimal(value, GPA_PATTERN);
-		if (minimumGpa != null) {
-			addCondition(conditions, scholarship, ConditionType.ACADEMIC_CRITERIA, value, ConditionOperator.GTE, minimumGpa, null);
-			return;
-		}
-
-		Integer minimumCredits = parseInteger(value, CREDIT_PATTERN);
-		if (minimumCredits != null) {
-			addCondition(conditions, scholarship, ConditionType.ACADEMIC_CRITERIA, value, ConditionOperator.GTE, minimumCredits, null);
-			return;
-		}
-
-		addCondition(conditions, scholarship, ConditionType.ACADEMIC_CRITERIA, value);
-	}
-
-	private void addIncomeCondition(
-		List<ScholarshipCondition> conditions,
-		Scholarship scholarship,
-		String value
-	) {
-		if (!StringUtils.hasText(value) || isEmptyValue(value)) {
-			return;
-		}
-
-		Integer medianIncomePercent = parseInteger(value, INCOME_PERCENT_PATTERN);
-		if (medianIncomePercent != null) {
-			addCondition(conditions, scholarship, ConditionType.INCOME_CRITERIA, value, ConditionOperator.LTE, medianIncomePercent, null);
-			return;
-		}
-
-		Integer aidSection = parseInteger(value, AID_SECTION_PATTERN);
-		if (aidSection != null) {
-			addCondition(conditions, scholarship, ConditionType.INCOME_CRITERIA, value, ConditionOperator.LTE, aidSection, null);
-			return;
-		}
-
-		addCondition(conditions, scholarship, ConditionType.INCOME_CRITERIA, value);
-	}
-
-	private void addRegionResidencyCondition(
-		List<ScholarshipCondition> conditions,
-		Scholarship scholarship,
-		String value
-	) {
-		if (!StringUtils.hasText(value) || isEmptyValue(value)) {
-			return;
-		}
-
-		Integer minimumYears = parseInteger(value, RESIDENCY_YEAR_PATTERN);
-		if (minimumYears != null) {
-			addCondition(conditions, scholarship, ConditionType.REGION_RESIDENCY, value, ConditionOperator.GTE, minimumYears, null);
-			return;
-		}
-
-		addCondition(conditions, scholarship, ConditionType.REGION_RESIDENCY, value);
-	}
-
-	private void addCondition(
-		List<ScholarshipCondition> conditions,
-		Scholarship scholarship,
-		ConditionType conditionType,
-		String value,
-		ConditionOperator operator,
-		Integer valueInt,
-		Integer valueIntMax
-	) {
-		if (!StringUtils.hasText(value) || isEmptyValue(value)) {
-			return;
-		}
-		conditions.add(ScholarshipCondition.builder()
-			.scholarship(scholarship)
-			.conditionType(conditionType)
-			.operator(operator)
-			.necessity(necessityOf(conditionType))
-			.valueInt(valueInt)
-			.valueIntMax(valueIntMax)
-			.valueString(cleanText(value))
-			.autoExtracted(false)
-			.build());
 	}
 
 	private String buildDescription(JsonNode item) {
@@ -401,61 +271,6 @@ public class ScholarshipMapper {
 		} catch (NumberFormatException exception) {
 			return null;
 		}
-	}
-
-	private Integer parseInteger(String value, Pattern pattern) {
-		if (!StringUtils.hasText(value) || value.contains("기관확인필요") || isEmptyValue(value)) {
-			return null;
-		}
-		Matcher matcher = pattern.matcher(value);
-		if (!matcher.find()) {
-			return null;
-		}
-		try {
-			return Integer.parseInt(matcher.group(1));
-		} catch (NumberFormatException exception) {
-			return null;
-		}
-	}
-
-	private Integer parseScaledDecimal(String value, Pattern pattern) {
-		if (!StringUtils.hasText(value) || value.contains("기관확인필요") || isEmptyValue(value)) {
-			return null;
-		}
-		Matcher matcher = pattern.matcher(value);
-		if (!matcher.find()) {
-			return null;
-		}
-		try {
-			String matchedValue = firstMatchedGroup(matcher);
-			if (!StringUtils.hasText(matchedValue)) {
-				return null;
-			}
-			double number = Double.parseDouble(matchedValue);
-			return (int) Math.round(number * 100);
-		} catch (NumberFormatException exception) {
-			return null;
-		}
-	}
-
-	private String firstMatchedGroup(Matcher matcher) {
-		for (int i = 1; i <= matcher.groupCount(); i++) {
-			String group = matcher.group(i);
-			if (StringUtils.hasText(group)) {
-				return group;
-			}
-		}
-		return null;
-	}
-
-	private ConditionOperator resolveRangeOperator(Integer minValue, Integer maxValue) {
-		if (minValue == null) {
-			return ConditionOperator.EQ;
-		}
-		if (maxValue != null && !minValue.equals(maxValue)) {
-			return ConditionOperator.BETWEEN;
-		}
-		return ConditionOperator.EQ;
 	}
 
 	private Long parseAmount(String value) {
