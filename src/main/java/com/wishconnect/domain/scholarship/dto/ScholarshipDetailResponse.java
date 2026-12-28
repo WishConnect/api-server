@@ -32,9 +32,11 @@ public record ScholarshipDetailResponse(
 		@Schema(description = "전형 자체의 필수 조건을 모두 충족한 전형. conditionChecks의 routeId와 같은 값. 전형 구분이 없으면 빈 배열") List<String> matchedRouteIds,
 		@Schema(description = "조건별 MATCH·MISMATCH·UNKNOWN 자격 판정") List<ConditionCheck> conditionChecks,
 		/**
-		 * 한 공고에 여러 장학금이 실려 있으면 true. 전형 정보가 없으면 {@code conditionChecks} 의 판정은
-		 * 전부 {@code UNKNOWN} 이다 — 조건이 어느 장학금의 것인지 알 수 없다.
-		 * 화면은 "여러 장학금이 포함된 공고입니다. 원문에서 확인하세요" 로 안내하면 된다.
+		 * 여러 장학금이 한 공고에 실렸는가.
+		 *
+		 * <p>관리자가 전형을 확정하기 전에는 {@code conditionChecks} 가 전부 {@code UNKNOWN} 이고 전형 값이 없다.
+		 * 조건이 어느 장학금의 것인지 알 수 없어서다. 화면은 "여러 장학금이 포함된 공고입니다. 원문에서
+		 * 확인하세요" 로 안내하면 된다. 확정한 뒤에는 {@code routeHeading} 으로 묶어 전형별로 보여줄 수 있다.
 		 */
 		@Schema(description = "하나의 공고에 서로 다른 장학금이 여러 개 포함되었는지") boolean combined,
 		@Schema(description = "자기소개서·면접 필요 여부와 공고 근거") Selection selection

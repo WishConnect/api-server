@@ -19,7 +19,9 @@ import static com.wishconnect.domain.scholarship.eligibility.VerifiedCriteria.ro
 import static com.wishconnect.domain.scholarship.entity.ConditionNecessity.PREFERRED;
 import static com.wishconnect.domain.scholarship.entity.ConditionNecessity.REQUIRED;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
+import com.wishconnect.domain.common.entity.MajorCategory;
 import com.wishconnect.domain.common.entity.School;
 import com.wishconnect.domain.scholarship.dto.CuratedScholarshipResponse;
 import com.wishconnect.domain.scholarship.dto.CuratedScholarshipResponse.ScholarshipCard;
@@ -28,6 +30,7 @@ import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse;
 import com.wishconnect.domain.scholarship.dto.ScholarshipDetailResponse.ConditionCheck;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.AcademicPeriod;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Condition;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Membership;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.MembershipOperator;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Target;
@@ -36,8 +39,13 @@ import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status
 import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.UnknownReason;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityFixtures.Notice;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
+import com.wishconnect.domain.scholarship.entity.ConditionRef;
+import com.wishconnect.domain.scholarship.entity.ConditionScope;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
+import com.wishconnect.domain.scholarship.entity.CriterionStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
+import com.wishconnect.domain.scholarship.entity.ScholarshipCondition;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.user.entity.UserProfile;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -368,6 +376,79 @@ class EligibilityAndViewRegressionTest {
 
 			assertEverywhere(RecommendationHarness.onboarded(EligibilityFixtures.issueProfile(), notice),
 					notice, NEEDS_VERIFICATION);
+		}
+	}
+
+	/** 저장한 조건을 실제 변환기로 옮겨 판정까지 본다. */
+	@Nested
+	@DisplayName("검수를 끝낸 통합 공고")
+	class CombinedNotice {
+
+		private final Scholarship combined = scholarship(1L, "교외통합장학금", "가상재단", true);
+
+		private ScholarshipCondition major(int number, String name, MajorCategory category) {
+			ScholarshipCondition row = condition(combined, ConditionType.MAJOR_FIELD, REQUIRED, category + " 전공",
+					ConditionOperator.EQ, null, null, ConditionRef.ofCode(category.name()));
+			row.changeCriterionStatus(CriterionStatus.STRUCTURED);
+			row.applyRoute(ConditionScope.ROUTE, number, name);
+			return row;
+		}
+
+		private ScholarshipCondition income(int number, String name) {
+			ScholarshipCondition row = requiredIncome(combined);
+			row.applyNumeric(CriterionStatus.STRUCTURED, EligibilityCriteria.Metric.INCOME_BRACKET,
+					ConditionOperator.LTE, 8, null, null, null);
+			row.applyRoute(ConditionScope.ROUTE, number, name);
+			return row;
+		}
+
+		private ScholarshipDetailResponse assess(DataStatus status, Status expected, ScholarshipCondition... rows) {
+			combined.changeTargetSchools(TargetSchoolScope.SPECIFIC, List.of(KONKUK), "건국대학교 재학생");
+			combined.changeEligibilityDataStatus(status, null);
+			Notice notice = notice(combined, rows);
+			return assertEverywhere(RecommendationHarness.onboarded(EligibilityFixtures.issueProfile(), notice)
+					.verified(notice, new StoredEligibilityCriteriaAssembler().assemble(combined, notice.conditions())),
+					notice, expected);
+		}
+
+		@Test
+		@DisplayName("전형 A 불충족, 전형 B 충족이면 지원 가능하고 충족한 전형은 B 다")
+		void oneRouteMatches() {
+			ScholarshipDetailResponse detail = assess(DataStatus.EXTRACTED, ELIGIBLE,
+					major(1, "가온장학", MajorCategory.HUMANITIES_SOCIAL), major(2, "누리장학", MajorCategory.ENGINEERING));
+
+			assertThat(detail.matchedRouteIds()).containsExactly("route-2");
+			assertThat(detail.conditionChecks())
+					.extracting(ConditionCheck::routeId, ConditionCheck::routeHeading, ConditionCheck::result)
+					.containsExactly(tuple(null, null, "MATCH"), tuple("route-1", "가온장학", "MISMATCH"),
+							tuple("route-2", "누리장학", "MATCH"));
+		}
+
+		@Test
+		@DisplayName("모든 전형이 불충족이면 지원 불가다")
+		void noRouteMatches() {
+			assertThat(assess(DataStatus.EXTRACTED, INELIGIBLE, major(1, "가온장학", MajorCategory.HUMANITIES_SOCIAL),
+					major(2, "누리장학", MajorCategory.HUMANITIES_SOCIAL)).matchedRouteIds()).isEmpty();
+		}
+
+		@Test
+		@DisplayName("불충족이 아닌 전형 가운데 판정할 수 없는 것이 있으면 확인 필요다")
+		void someRouteUnknown() {
+			assertThat(assess(DataStatus.EXTRACTED, NEEDS_VERIFICATION, major(1, "가온장학", MajorCategory.HUMANITIES_SOCIAL),
+					income(2, "누리장학")).matchedRouteIds()).isEmpty();
+		}
+
+		@Test
+		@DisplayName("전형을 나눠 두었어도 관리자가 검수하기 전에는 확인 필요이고 전형을 보여주지 않는다")
+		void beforeReview() {
+			ScholarshipDetailResponse detail = assess(DataStatus.REVIEW_REQUIRED, NEEDS_VERIFICATION,
+					major(1, "가온장학", MajorCategory.HUMANITIES_SOCIAL), major(2, "누리장학", MajorCategory.ENGINEERING));
+
+			assertThat(detail.matchedRouteIds()).isEmpty();
+			assertThat(detail.conditionChecks()).allSatisfy(check -> {
+				assertThat(check.result()).isEqualTo("UNKNOWN");
+				assertThat(check.routeId()).isNull();
+			});
 		}
 	}
 
