@@ -3,6 +3,7 @@ package com.wishconnect.support;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria;
+import com.wishconnect.domain.scholarship.entity.ConditionScope;
 import com.wishconnect.domain.scholarship.entity.CriterionStatus;
 import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.entity.TimelineDateType;
@@ -117,6 +118,14 @@ class MigrationCheckConstraintTest {
 	void eligibilityColumns(String constraint, Class<? extends Enum<?>> type) throws IOException {
 		assertThat(checkValues("V20261227_01__scholarship_target_school.sql", constraint))
 				.containsExactlyInAnyOrderElementsOf(enumNames(type));
+	}
+
+	@Test
+	@DisplayName("scholarship_condition.route_scope CHECK = ConditionScope")
+	void conditionRouteScope() throws IOException {
+		assertThat(checkValues("V20261228_01__scholarship_condition_route.sql",
+				"scholarship_condition_route_scope_check"))
+				.containsExactlyInAnyOrderElementsOf(enumNames(ConditionScope.class));
 	}
 
 	static Stream<Arguments> eligibilityChecks() {
