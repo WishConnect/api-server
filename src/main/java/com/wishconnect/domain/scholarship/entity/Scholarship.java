@@ -115,8 +115,8 @@ public class Scholarship extends BaseEntity {
 	 * 걸린다. 실측에서 조건 11개가 뭉쳐 <b>아무도 통과할 수 없는 상태</b>가 됐다 —
 	 * 시각디자인전공이면서 선교사 자녀인 학생만 지원 가능해진다.
 	 *
-	 * <p>참이면 <b>조건을 게이트로 쓰지 않는다.</b> 조건은 사실대로 REQUIRED 로 저장하되 판정에서만
-	 * 제외한다. 나중에 장학금별로 행을 나누게 되면 데이터를 고칠 필요 없이 이 예외만 걷어내면 된다.
+	 * <p>참이면 관리자가 조건마다 전형을 정하고 검수를 끝내기 전까지 <b>조건을 대조하지 않는다.</b>
+	 * 검수가 끝나면 공통 조건과 전형별 조건으로 나눠 판정한다({@code ScholarshipCondition.routeScope}).
 	 */
 	@Column(name = "is_combined", nullable = false)
 	private boolean combined;

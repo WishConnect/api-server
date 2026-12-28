@@ -3,6 +3,7 @@ package com.wishconnect.domain.scholarship.util;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wishconnect.domain.scholarship.dto.ConditionRouteData;
 import com.wishconnect.domain.scholarship.dto.ParsedNotice;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.RequirementLevel;
@@ -592,6 +593,86 @@ class UnivNoticeLlmParserTest {
 
 		assertThat(parser.resolveConditions(noticeWithConditions(conditions), body.toString()))
 				.hasSize(12);
+	}
+
+	// --- 통합 공고의 전형 ---
+
+	private static final String COMBINED_BODY = """
+			2026학년도 교외통합장학금 안내. 공통 자격은 재학생 중 2학년 이상 입니다. \
+			1. 가온장학 : 직전학기 평점평균 3.5 이상 2. 누리 장학 : 학자금 지원구간 5구간 이하, \
+			다자녀 가정 우대 3. 다솜장학 : 별도 문의
+			""";
+
+	private static ParsedNotice combined(List<String> routes, ParsedNotice.Condition... conditions) {
+		return new ParsedNotice("교외통합장학금", null, "EXTERNAL", null, null, null, null, null, null, null, true,
+				null, null, null, null, null, null, null, List.of(), List.of(conditions), null, null,
+				"UNKNOWN", List.of(), null, null, routes);
+	}
+
+	private static ParsedNotice.Condition of(String type, String evidence, String necessity, String route) {
+		return new ParsedNotice.Condition(type, evidence, necessity, List.of(), null, null, null, route);
+	}
+
+	private static final ParsedNotice.Condition COMMON_GRADE =
+			of("GRADE_LEVEL", "재학생 중 2학년 이상", "REQUIRED", "공통");
+	private static final ParsedNotice.Condition GAON_GPA =
+			of("ACADEMIC_CRITERIA", "직전학기 평점평균 3.5 이상", "REQUIRED", "가온장학");
+	private static final ParsedNotice.Condition NURI_INCOME =
+			of("INCOME_CRITERIA", "학자금 지원구간 5구간 이하", "REQUIRED", "누리  장학");
+
+	private List<ConditionRouteData> routesOf(ParsedNotice notice) {
+		return parser.resolveConditions(notice, COMBINED_BODY).stream()
+				.map(UnivNoticeLlmParser.ResolvedCondition::route).toList();
+	}
+
+	@Test
+	@DisplayName("통합 공고 조건을 공통과 전형별로 나누고 전형 번호를 매긴다")
+	void splitsCombinedNoticeIntoRoutes() {
+		assertThat(routesOf(combined(List.of("가온장학", "누리 장학"), COMMON_GRADE, GAON_GPA, NURI_INCOME)))
+				.containsExactly(ConditionRouteData.COMMON, ConditionRouteData.route(1, "가온장학"),
+						ConditionRouteData.route(2, "누리 장학"));
+	}
+
+	@Test
+	@DisplayName("전형을 온전히 나누지 못하면 조건은 남기고 모두 전형 미확인으로 둔다")
+	void leavesRoutesUnknownWhenSplitIsIncomplete() {
+		List<String> both = List.of("가온장학", "누리 장학");
+		// 전형이 하나뿐
+		assertUnsplit(combined(List.of("가온장학"), COMMON_GRADE, GAON_GPA), 2);
+		// 원문에 없는 전형 이름
+		assertUnsplit(combined(List.of("가온장학", "누리 장학", "한빛장학"), GAON_GPA, NURI_INCOME,
+				of("GRADE_LEVEL", "재학생 중 2학년 이상", "REQUIRED", "한빛장학")), 3);
+		// 어느 전형인지 모르는 조건
+		assertUnsplit(combined(both, GAON_GPA, NURI_INCOME,
+				of("GRADE_LEVEL", "재학생 중 2학년 이상", "REQUIRED", "")), 3);
+		// 자격이 안 적힌 전형
+		assertUnsplit(combined(List.of("가온장학", "누리 장학", "다솜장학"), GAON_GPA, NURI_INCOME), 2);
+		// 우대 조건만 있는 전형
+		assertUnsplit(combined(both, GAON_GPA,
+				of("SPECIFIC_QUALIFICATION", "다자녀 가정 우대", "PREFERRED", "누리 장학")), 2);
+		// 근거가 없어 버린 조건
+		assertUnsplit(combined(both, GAON_GPA, NURI_INCOME,
+				of("GRADE_LEVEL", "4학년만 지원할 수 있습니다", "REQUIRED", "가온장학")), 2);
+	}
+
+	private void assertUnsplit(ParsedNotice notice, int conditions) {
+		assertThat(routesOf(notice)).hasSize(conditions).containsOnly(ConditionRouteData.UNKNOWN);
+	}
+
+	@Test
+	@DisplayName("통합 공고가 아니면 모델이 전형을 적어도 쓰지 않는다")
+	void ignoresRoutesOfSingleNotice() {
+		assertThat(parser.resolveConditions(noticeWithConditions(GAON_GPA, NURI_INCOME), COMBINED_BODY))
+				.extracting(UnivNoticeLlmParser.ResolvedCondition::route).containsOnly(ConditionRouteData.UNKNOWN);
+	}
+
+	@Test
+	@DisplayName("두 전형에 같은 문장이 걸리면 전형마다 하나씩 남긴다")
+	void keepsSameSentencePerRoute() {
+		assertThat(routesOf(combined(List.of("가온장학", "누리 장학"), GAON_GPA, NURI_INCOME,
+				of("GRADE_LEVEL", "재학생 중 2학년 이상", "REQUIRED", "가온장학"),
+				of("GRADE_LEVEL", "재학생 중 2학년 이상", "REQUIRED", "누리 장학"))))
+				.extracting(ConditionRouteData::number).containsExactly(1, 2, 1, 2);
 	}
 
 	@Test
