@@ -1,6 +1,7 @@
 package com.wishconnect.domain.scholarship.eligibility;
 
 import com.wishconnect.domain.common.entity.School;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.ApplicationRoute;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Comparison;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Condition;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Criterion;
@@ -19,6 +20,7 @@ import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Target
 import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
 import com.wishconnect.domain.scholarship.entity.ConditionRef;
+import com.wishconnect.domain.scholarship.entity.ConditionScope;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.CriterionStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
@@ -28,7 +30,9 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
@@ -40,6 +44,9 @@ import org.springframework.stereotype.Component;
  *
  * <p>특정 학교 공고에는 그 학교 ID 의 필수 조건을 언제나 넣는다. 추천에서 {@code school_id} 로 다른 학교를
  * 막던 규칙이 없어지면 이 조건만이 학교 제한을 지킨다.
+ *
+ * <p>통합 공고는 관리자가 검수를 끝내고 모든 조건의 전형이 정해졌을 때만 전형별로 나눠 넘긴다.
+ * 그 전에는 조건을 대조하지 않고 확인 필요로 둔다.
  */
 @Component
 public class StoredEligibilityCriteriaAssembler implements EligibilityCriteriaAssembler {
@@ -53,48 +60,95 @@ public class StoredEligibilityCriteriaAssembler implements EligibilityCriteriaAs
 
 	private final LegacyEligibilityCriteriaAssembler legacy = new LegacyEligibilityCriteriaAssembler();
 
+	/** 조건을 놓는 방식. */
+	private enum Layout {
+		/** 장학금이 하나인 공고. 모든 조건이 공통이다. */
+		SINGLE,
+		/** 관리자가 전형을 확정한 공고. 공통과 전형별로 나눈다. */
+		SPLIT,
+		/** 전형을 확정하지 않은 공고. 조건이 어느 장학금의 것인지 알 수 없어 대조하지 않는다. */
+		UNSPLIT
+	}
+
 	@Override
 	public EligibilityCriteria assemble(Scholarship scholarship, List<ScholarshipCondition> conditions) {
 		Objects.requireNonNull(scholarship, "scholarship");
+		if (!ConditionRoutes.isRouted(scholarship, conditions)) {
+			return assemble(scholarship, conditions, Layout.SINGLE);
+		}
+		// 자동 추출은 통합 공고를 EXTRACTED 로 만들지 않는다. 이 상태는 관리자가 검수를 끝냈다는 뜻이다.
+		if (scholarship.getEligibilityDataStatus() == DataStatus.EXTRACTED
+				&& ConditionRoutes.problems(conditions).isEmpty()) {
+			EligibilityCriteria split = assemble(scholarship, conditions, Layout.SPLIT);
+			if (split.dataStatus() == DataStatus.EXTRACTED) {
+				return split;
+			}
+		}
+		return assemble(scholarship, conditions, Layout.UNSPLIT);
+	}
+
+	private EligibilityCriteria assemble(Scholarship scholarship, List<ScholarshipCondition> rows, Layout layout) {
 		URI sourceUrl = sourceUrlOf(scholarship);
-		List<Condition> assembled = new ArrayList<>();
+		List<Condition> common = new ArrayList<>();
+		Map<Integer, List<Condition>> routes = new TreeMap<>();
 		Condition targetSchool = targetSchoolCondition(scholarship, sourceUrl);
 		if (targetSchool != null) {
-			assembled.add(targetSchool);
+			common.add(targetSchool);
 		}
 		boolean hasLegacyRow = false;
-		for (int i = 0; i < conditions.size(); i++) {
-			ScholarshipCondition row = conditions.get(i);
+		for (int i = 0; i < rows.size(); i++) {
+			ScholarshipCondition row = rows.get(i);
 			String id = row.getId() == null ? "unsaved-" + i : row.getId().toString();
-			if (repeatsTargetSchool(scholarship, row)) {
+			boolean ofRoute = layout == Layout.SPLIT && row.getRouteScope() == ConditionScope.ROUTE;
+			boolean repeatsSchool = repeatsTargetSchool(scholarship, row);
+			if (repeatsSchool && !ofRoute) {
 				continue;
 			}
 			if (row.getCriterionStatus() == null) {
 				hasLegacyRow = true;
 				Condition converted = legacy.assemble(scholarship, List.of(row)).commonConditions().get(0);
-				assembled.add(new Condition(id, converted.type(), converted.necessity(), converted.criterion(),
+				common.add(new Condition(id, converted.type(), converted.necessity(), converted.criterion(),
 						converted.evidence()));
 				continue;
 			}
-			// 통합 공고는 조건이 어느 장학금의 것인지 알 수 없어 공통 조건으로 대조하면 안 된다.
-			Criterion criterion = scholarship.isCombined() || row.getCriterionStatus() == CriterionStatus.UNSUPPORTED
-					? UNSUPPORTED : criterionOf(row);
-			assembled.add(new Condition(id, row.getConditionType(), necessityOf(row), criterion,
-					evidence(sourceUrl, row.getValueString())));
+			Criterion criterion;
+			if (repeatsSchool && scholarship.getTargetSchools().size() == 1) {
+				// 전형의 유일한 필수 조건일 수 있어 지우지 않고 대상 학교와 같은 조건으로 둔다.
+				criterion = targetSchool.criterion();
+			} else {
+				criterion = layout == Layout.UNSPLIT || row.getCriterionStatus() == CriterionStatus.UNSUPPORTED
+						? UNSUPPORTED : criterionOf(row);
+			}
+			(ofRoute ? routes.computeIfAbsent(row.getRouteNumber(), number -> new ArrayList<>()) : common)
+					.add(new Condition(id, row.getConditionType(), ConditionRoutes.necessityOf(row), criterion,
+							evidence(sourceUrl, row.getValueString())));
 		}
-		DataStatus status = hasLegacyRow ? DataStatus.UNVERIFIED : statusOf(scholarship, assembled);
+		DataStatus status = hasLegacyRow ? DataStatus.UNVERIFIED
+				: statusOf(scholarship, common, !routes.isEmpty(), layout);
 		return new EligibilityCriteria(status, status == DataStatus.NO_RESTRICTIONS
-				? evidence(sourceUrl, scholarship.getNoRestrictionsEvidence()) : null, assembled, List.of());
+				? evidence(sourceUrl, scholarship.getNoRestrictionsEvidence()) : null, common,
+				applicationRoutes(rows, routes));
+	}
+
+	private static List<ApplicationRoute> applicationRoutes(List<ScholarshipCondition> rows,
+			Map<Integer, List<Condition>> routes) {
+		if (routes.isEmpty()) {
+			return List.of();
+		}
+		Map<Integer, List<ScholarshipCondition>> rowsByNumber = ConditionRoutes.byNumber(rows);
+		return routes.entrySet().stream().map(route -> new ApplicationRoute("route-" + route.getKey(),
+				rowsByNumber.get(route.getKey()).get(0).getRouteName(), route.getValue())).toList();
 	}
 
 	/** 저장된 상태가 실제 데이터와 맞지 않으면 확인 필요로 낮춘다. 올리지는 않는다. */
-	private static DataStatus statusOf(Scholarship scholarship, List<Condition> assembled) {
+	private static DataStatus statusOf(Scholarship scholarship, List<Condition> common, boolean hasRoutes,
+			Layout layout) {
 		DataStatus stored = scholarship.getEligibilityDataStatus();
-		boolean hasRequired = assembled.stream()
+		boolean hasRequired = hasRoutes || common.stream()
 				.anyMatch(condition -> condition.necessity() == ConditionNecessity.REQUIRED);
 		boolean schoolsMissing = scholarship.getTargetSchoolScope() == TargetSchoolScope.SPECIFIC
 				&& scholarship.getTargetSchools().isEmpty();
-		boolean consistent = !scholarship.isCombined() && !schoolsMissing && switch (stored) {
+		boolean consistent = layout != Layout.UNSPLIT && !schoolsMissing && switch (stored) {
 			case UNVERIFIED, REVIEW_REQUIRED -> true;
 			case EXTRACTED -> hasRequired && scholarship.getTargetSchoolScope() != TargetSchoolScope.UNKNOWN;
 			case NO_RESTRICTIONS -> !hasRequired
@@ -132,11 +186,6 @@ public class StoredEligibilityCriteriaAssembler implements EligibilityCriteriaAs
 			rest = rest.replace(school.getName(), " ").replace(school.getName().replaceAll("학교$", ""), " ");
 		}
 		return SCHOOL_ONLY_FILLER.matcher(rest).replaceAll("").isEmpty();
-	}
-
-	private static ConditionNecessity necessityOf(ScholarshipCondition row) {
-		return row.getConditionType() == ConditionType.FINANCIAL_AID_TYPE
-				? ConditionNecessity.PREFERRED : row.getNecessity();
 	}
 
 	/** 저장한 값만으로 자동 판정할 수 있는 조건인지. 관리자가 "자동 판정 가능"으로 저장할 때 검사한다. */

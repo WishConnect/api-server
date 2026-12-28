@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wishconnect.domain.application.client.dto.LlmChatRequest;
 import com.wishconnect.domain.application.client.dto.LlmMessage;
 import com.wishconnect.domain.application.client.dto.LlmModel;
+import com.wishconnect.domain.scholarship.dto.ConditionRouteData;
 import com.wishconnect.domain.scholarship.dto.ParsedNotice;
 import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
@@ -68,6 +69,8 @@ public class UnivNoticeLlmParser {
 
 	/** 저장할 조건 최대 개수. 정규식 추출기(NoticeConditionExtractor)와 같은 상한을 쓴다. */
 	private static final int MAX_CONDITIONS = 12;
+	/** 통합 공고는 장학금마다 조건이 있어 더 많이 받는다. 잘린 조건이 있으면 전형을 나눌 수 없다. */
+	private static final int MAX_COMBINED_CONDITIONS = 40;
 
 	/** 조건 원문 최대 길이. 길면 조건과 무관한 내용이 섞여 들어온다. */
 	public static final int MAX_SNIPPET_CHARS = 300;
@@ -98,7 +101,7 @@ public class UnivNoticeLlmParser {
 	 * 제목 판별 기준과 제목 동봉 · 자소서/면접 판단 · 공지 종류(RECRUITMENT/RESULT/GUIDE) ·
 	 * 통합 공고 · 제출 방식과 경로 · FINANCIAL_AID_TYPE 정의 축소.
 	 */
-    public static final String PROMPT_VERSION = "v10";
+    public static final String PROMPT_VERSION = "v11";
 
 
 	/** 프롬프트에 나열한 조건 유형과 스키마 enum 이 어긋나지 않도록 한 곳에서 만든다. */
@@ -127,7 +130,8 @@ public class UnivNoticeLlmParser {
 					"essayEvidence", "interviewRequirement", "interviewEvidence", "applicationStart",
 					"applicationEnd", "periodEvidence", "selectionCount", "amount", "summary",
                     "documents", "conditions", "contact", "timeline",
-					"targetSchoolScope", "targetSchoolNames", "targetSchoolEvidence", "noRestrictionsEvidence"),
+					"targetSchoolScope", "targetSchoolNames", "targetSchoolEvidence", "noRestrictionsEvidence",
+					"routes"),
 			"properties", buildProperties());
 
 	private static Map<String, Object> buildProperties() {
@@ -160,7 +164,7 @@ public class UnivNoticeLlmParser {
 						"type", "object",
 						"additionalProperties", false,
 						"required", List.of("type", "evidence", "necessity", "refLabels",
-								"operator", "valueInt", "valueIntMax"),
+								"operator", "valueInt", "valueIntMax", "route"),
 						"properties", conditionProperties())));
         Map<String, Object> timeline = new LinkedHashMap<>();
         timeline.put("stageCode", Map.of("type", "string", "enum",
@@ -180,6 +184,7 @@ public class UnivNoticeLlmParser {
 		properties.put("targetSchoolNames", Map.of("type", "array", "items", Map.of("type", "string")));
 		properties.put("targetSchoolEvidence", blankable());
 		properties.put("noRestrictionsEvidence", blankable());
+		properties.put("routes", Map.of("type", "array", "items", Map.of("type", "string")));
 		return properties;
 	}
 
@@ -192,6 +197,8 @@ public class UnivNoticeLlmParser {
 		properties.put("operator", nullableEnum("GTE", "LTE", "BETWEEN", "EQ"));
 		properties.put("valueInt", nullable("integer"));
 		properties.put("valueIntMax", nullable("integer"));
+		// 빈 문자열이 "어느 전형인지 모름"이다. 유니온 칸을 늘리지 않는다.
+		properties.put("route", blankable());
 		return properties;
 	}
 
@@ -316,11 +323,13 @@ public class UnivNoticeLlmParser {
 			  "documents": [문자열],
 			  "conditions": [{"type": 문자열, "evidence": 문자열, "necessity": "REQUIRED"|"PREFERRED",
 			                  "refLabels": [문자열], "operator": 문자열|null,
-			                  "valueInt": 정수|null, "valueIntMax": 정수|null}],
+			                  "valueInt": 정수|null, "valueIntMax": 정수|null,
+			                  "route": "공통"|routes 의 이름|""}],
 			  "targetSchoolScope": "UNKNOWN"|"SPECIFIC"|"PARTIAL"|"NATIONWIDE",
 			  "targetSchoolNames": [문자열],
 			  "targetSchoolEvidence": 문자열(없으면 ""),
-			  "noRestrictionsEvidence": 문자열(없으면 "")
+			  "noRestrictionsEvidence": 문자열(없으면 ""),
+			  "routes": [문자열]
 			}
 
 			절대 규칙:
@@ -372,6 +381,8 @@ public class UnivNoticeLlmParser {
 			- combined: 한 공고에 서로 다른 장학금이 여러 개 실려 있으면 true.
 			  표로 장학금명·신청대상·금액·인원을 나열하는 "통합장학금" 공고가 그렇다.
 			  하나의 장학금을 여러 문단으로 설명한 것은 false 다.
+			- routes: combined 가 true 일 때 원문에 실린 장학금 이름을 <빠짐없이> 원문 표기 그대로 적는다.
+			  자격이 안 적힌 장학금도 넣는다. 이름을 지어내거나 줄이지 마라. combined 가 false 면 [] 다.
 			- submissionMethod: 어떻게 내는가. 온라인 신청이면 그 시스템 이름을, 우편·방문 제출이면
 			  그 사실과 도착 기준을 적는다. 예: "우편·방문 접수(7.30 오전 10:00 도착분에 한함)".
 			  마감이 온라인 자정인지 방문 마감인지에 따라 준비가 달라지므로 중요하다.
@@ -493,7 +504,13 @@ public class UnivNoticeLlmParser {
 			- evidence 뒤에 "또는"·"단,"·"제외" 가 이어지면 그 부분까지 함께 인용한다. 뜻이 달라진다.
 			- 한 문장에 조건이 둘이면(예: "3학년 이상, 평점 3.0 이상") 유형별로 나눠 각각 넣는다.
 			  이때 evidence 는 각 조건이 포함된 본문 문장을 인용하면 된다.
-			- 같은 조건을 여러 번 넣지 마라. 최대 12개.
+			- 같은 조건을 여러 번 넣지 마라. 최대 12개. combined 가 true 면 최대 40개.
+
+			conditions 의 route: 그 조건이 어느 장학금의 것인가. combined 가 false 면 "" 다.
+			- 모든 장학금에 똑같이 걸리는 조건은 "공통".
+			- 한 장학금에만 걸리는 조건은 routes 에 적은 이름을 한 글자도 바꾸지 않고 적는다.
+			- 두 장학금에 걸리지만 전부는 아닌 조건은 장학금마다 하나씩 나눠 넣는다.
+			- 원문만으로 어느 장학금의 조건인지 알 수 없으면 "" 다. 추측해서 고르지 마라.
 			- 자격 요건이 본문에 없으면 conditions 를 빈 배열로 둔다. 억지로 만들지 마라.
 			""";
 
@@ -1144,9 +1161,10 @@ public class UnivNoticeLlmParser {
 	public List<ResolvedCondition> resolveConditions(ParsedNotice notice, String bodyText) {
 		List<ResolvedCondition> resolved = new ArrayList<>();
 		LinkedHashSet<String> seen = new LinkedHashSet<>();
+		List<String> routes = resolveRoutes(notice, bodyText);
 
 		for (ParsedNotice.Condition condition : notice.safeConditions()) {
-			if (resolved.size() >= MAX_CONDITIONS) {
+			if (resolved.size() >= maxConditions(notice)) {
 				break;
 			}
 			ConditionType type = parseConditionType(condition.type());
@@ -1161,21 +1179,78 @@ public class UnivNoticeLlmParser {
 			String snippet = evidence.length() > MAX_SNIPPET_CHARS
 					? evidence.substring(0, MAX_SNIPPET_CHARS)
 					: evidence;
-			if (seen.add(type + "|" + snippet)) {
+			ConditionRouteData route = routeOf(condition, routes);
+			if (seen.add(type + "|" + snippet + "|" + route.number())) {
 				resolved.add(new ResolvedCondition(type, snippet,
 						parseNecessity(condition.safeNecessity(), type),
 						condition.safeRefLabels(),
 						parseOperator(condition.operator()),
-						condition.valueInt(), condition.valueIntMax()));
+						condition.valueInt(), condition.valueIntMax(), route));
 			}
 		}
 		return resolved;
 	}
 
+	/**
+	 * 통합 공고의 전형 이름. 조건을 전형별로 온전히 나눌 수 없으면 빈 목록이고, 그때는 모든 조건을
+	 * 전형 미확인으로 저장한다. 일부만 나눠 두면 빠진 조건이나 전형이 눈에 띄지 않는다.
+	 *
+	 * <p>나눌 수 없는 경우: 전형이 둘 미만, 이름이 원문에 없음, 버린 조건이 있음, 전형을 모르는 조건이 있음,
+	 * 필수 조건이 없는 전형이 있음.
+	 */
+	private static List<String> resolveRoutes(ParsedNotice notice, String bodyText) {
+		if (!Boolean.TRUE.equals(notice.combined()) || hasDropped(notice, bodyText)) {
+			return List.of();
+		}
+		List<String> names = notice.safeRoutes().stream().map(UnivNoticeLlmParser::routeName).distinct().toList();
+		if (names.size() < 2 || !names.stream().allMatch(name -> isRouteNameGrounded(name, bodyText))) {
+			return List.of();
+		}
+		Set<String> withRequired = new java.util.HashSet<>();
+		for (ParsedNotice.Condition condition : notice.safeConditions()) {
+			String route = routeName(condition.route());
+			if (!route.equals(ParsedNotice.Condition.COMMON_ROUTE) && !names.contains(route)) {
+				return List.of();
+			}
+			if (parseNecessity(condition.safeNecessity(), parseConditionType(condition.type()))
+					== ConditionNecessity.REQUIRED) {
+				withRequired.add(route);
+			}
+		}
+		return withRequired.containsAll(names) ? names : List.of();
+	}
+
+	private static ConditionRouteData routeOf(ParsedNotice.Condition condition, List<String> routes) {
+		if (routes.isEmpty()) {
+			return ConditionRouteData.UNKNOWN;
+		}
+		int index = routes.indexOf(routeName(condition.route()));
+		return index < 0 ? ConditionRouteData.COMMON : ConditionRouteData.route(index + 1, routes.get(index));
+	}
+
+	private static String routeName(String value) {
+		return value == null ? "" : value.replaceAll("\\s+", " ").trim();
+	}
+
+	/** 장학금 이름은 짧은 것이 많아 조건 인용의 최소 길이를 적용하지 않는다. */
+	private static boolean isRouteNameGrounded(String name, String bodyText) {
+		String needle = normalizeForMatch(name);
+		return needle.length() >= 2 && name.length() <= ConditionRouteData.MAX_NAME_LENGTH && bodyText != null
+				&& !name.equals(ParsedNotice.Condition.COMMON_ROUTE)
+				&& normalizeForMatch(bodyText).contains(needle);
+	}
+
+	private static int maxConditions(ParsedNotice notice) {
+		return Boolean.TRUE.equals(notice.combined()) ? MAX_COMBINED_CONDITIONS : MAX_CONDITIONS;
+	}
 
 	/** 저장하지 못하고 버린 조건이 있는지. 있으면 저장된 조건만으로 자격을 확정할 수 없다. */
 	public boolean hasDroppedConditions(ParsedNotice notice, String bodyText) {
-		return notice.safeConditions().size() > MAX_CONDITIONS || notice.safeConditions().stream()
+		return hasDropped(notice, bodyText);
+	}
+
+	private static boolean hasDropped(ParsedNotice notice, String bodyText) {
+		return notice.safeConditions().size() > maxConditions(notice) || notice.safeConditions().stream()
 				.anyMatch(condition -> parseConditionType(condition.type()) == null
 						|| !isEvidenceGrounded(condition.evidence(), bodyText));
 	}
@@ -1264,6 +1339,7 @@ public class UnivNoticeLlmParser {
 	 *
 	 * @param refLabels 마스터에서 찾을 라벨. ID 해석은 서버가 한다 — LLM 에게 검증할 수 없는
 	 *                  숫자를 고르게 하지 않는다.
+	 * @param route     걸리는 전형. 통합 공고가 아니거나 나누지 못했으면 {@link ConditionRouteData#UNKNOWN}
 	 */
 	public record ResolvedCondition(
 			ConditionType type,
@@ -1272,7 +1348,8 @@ public class UnivNoticeLlmParser {
 			List<String> refLabels,
 			ConditionOperator operator,
 			Integer valueInt,
-			Integer valueIntMax
+			Integer valueIntMax,
+			ConditionRouteData route
 	) {
 	}
 }

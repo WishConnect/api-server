@@ -46,7 +46,7 @@ class TargetSchoolExtractorTest {
 			String provider, String... names) {
 		ParsedNotice notice = new ParsedNotice("장학생 모집", provider, type, null, null, null, null, null, null,
 				null, null, null, null, null, null, null, null, null, null, null, null, null,
-				scope, Arrays.asList(names), evidence, null);
+				scope, Arrays.asList(names), evidence, null, null);
 		return TargetSchoolExtractor.extract(notice, body, null, KONKUK, resolver);
 	}
 

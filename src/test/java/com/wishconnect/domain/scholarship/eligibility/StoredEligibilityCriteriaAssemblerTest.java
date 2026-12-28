@@ -14,6 +14,7 @@ import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Target
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.TargetType;
 import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
 import com.wishconnect.domain.scholarship.entity.ConditionRef;
+import com.wishconnect.domain.scholarship.entity.ConditionScope;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
 import com.wishconnect.domain.scholarship.entity.ScholarshipCondition;
@@ -145,5 +146,75 @@ class StoredEligibilityCriteriaAssemblerTest {
 		assertThat(residence.subject()).isEqualTo(EligibilityCriteria.ResidenceSubject.GUARDIAN);
 		assertThat(residence.regions()).extracting(Target::key).containsExactly("11");
 		assertThat(residence.minMonths()).isEqualTo(12);
+	}
+
+	// --- 통합 공고 ---
+
+	private static Scholarship combined(DataStatus status) {
+		Scholarship scholarship = EligibilityFixtures.scholarship(1L, "통합 공고", "가상재단", true);
+		scholarship.changeTargetSchools(TargetSchoolScope.SPECIFIC, List.of(EligibilityFixtures.KONKUK), "건국대학교 재학생");
+		scholarship.changeEligibilityDataStatus(status, null);
+		return scholarship;
+	}
+
+	private static ScholarshipCondition common(ScholarshipCondition row) {
+		row.applyRoute(ConditionScope.COMMON, null, null);
+		return row;
+	}
+
+	private static ScholarshipCondition route(int number, ScholarshipCondition row) {
+		row.applyRoute(ConditionScope.ROUTE, number, "전형" + number);
+		return row;
+	}
+
+	private static ScholarshipCondition grade(Scholarship scholarship) {
+		return row(scholarship, ConditionType.GRADE_LEVEL, "2학년 이상");
+	}
+
+	private static ScholarshipCondition income(Scholarship scholarship) {
+		return row(scholarship, ConditionType.INCOME_CRITERIA, "학자금 지원구간 5구간 이하");
+	}
+
+	@Test
+	@DisplayName("검수를 끝낸 통합 공고는 공통 조건과 전형별 조건으로 나눈다")
+	void splitsReviewedCombinedNotice() {
+		Scholarship notice = combined(DataStatus.EXTRACTED);
+
+		EligibilityCriteria criteria = assembler.assemble(notice, List.of(route(2, income(notice)),
+				common(grade(notice)), route(1, grade(notice)),
+				route(1, row(notice, ConditionType.UNIVERSITY_TYPE, "건국대학교 재학생"))));
+
+		assertThat(criteria.dataStatus()).isEqualTo(DataStatus.EXTRACTED);
+		assertThat(criteria.commonConditions()).extracting(Condition::type)
+				.containsExactly(ConditionType.UNIVERSITY_TYPE, ConditionType.GRADE_LEVEL);
+		assertThat(criteria.routes()).extracting(route -> route.routeId() + " " + route.heading())
+				.containsExactly("route-1 전형1", "route-2 전형2");
+		assertThat(criteria.routes().get(0).conditions()).hasSize(2);
+		assertKonkukOnly(criteria.routes().get(0).conditions().get(1));
+	}
+
+	@Test
+	@DisplayName("검수 전이거나 전형 구분이 모자란 통합 공고는 전형을 넘기지 않고 조건도 대조하지 않는다")
+	void keepsUnconfirmedCombinedNoticeUnsplit() {
+		Scholarship waiting = combined(DataStatus.REVIEW_REQUIRED);
+		assertUnsplit(waiting, List.of(route(1, grade(waiting)), route(2, income(waiting))));
+
+		Scholarship reviewed = combined(DataStatus.EXTRACTED);
+		// 전형 미확인 조건이 섞임
+		assertUnsplit(reviewed, List.of(route(1, grade(reviewed)), route(2, income(reviewed)), grade(reviewed)));
+		// 전형이 하나뿐
+		assertUnsplit(reviewed, List.of(common(grade(reviewed)), route(1, income(reviewed))));
+		// 필수 조건이 없는 전형
+		assertUnsplit(reviewed, List.of(route(1, grade(reviewed)), route(2, StructuredConditionFactory.create(reviewed,
+				ConditionType.INCOME_CRITERIA, "학자금 지원구간 5구간 이하", ConditionNecessity.PREFERRED, true, true).get(0))));
+	}
+
+	private void assertUnsplit(Scholarship notice, List<ScholarshipCondition> rows) {
+		EligibilityCriteria criteria = assembler.assemble(notice, rows);
+		assertThat(criteria.dataStatus()).isEqualTo(DataStatus.REVIEW_REQUIRED);
+		assertThat(criteria.routes()).isEmpty();
+		assertThat(criteria.commonConditions()).hasSize(rows.size() + 1)
+				.filteredOn(condition -> condition.type() != ConditionType.UNIVERSITY_TYPE)
+				.allSatisfy(condition -> assertThat(condition.criterion()).isInstanceOf(Manual.class));
 	}
 }
