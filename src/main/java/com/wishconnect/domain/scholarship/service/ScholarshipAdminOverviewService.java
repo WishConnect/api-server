@@ -8,6 +8,7 @@ import com.wishconnect.domain.scholarship.dto.AdminIntakeRowResponse;
 import com.wishconnect.domain.scholarship.dto.AdminOverviewResponse;
 import com.wishconnect.domain.scholarship.dto.AdminRawDetailResponse;
 import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse;
+import com.wishconnect.domain.scholarship.dto.ConditionCriterionData;
 import com.wishconnect.domain.scholarship.dto.RecruitmentStatusCheck;
 import com.wishconnect.domain.scholarship.dto.AdminRawFailureResponse;
 import com.wishconnect.domain.scholarship.dto.AdminScholarshipAnomalyResponse;
@@ -17,6 +18,8 @@ import com.wishconnect.domain.scholarship.entity.ParseStatus;
 import com.wishconnect.domain.scholarship.entity.RawScholarship;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
+import com.wishconnect.domain.scholarship.util.ScholarshipAnomalies;
 import com.wishconnect.domain.scholarship.repository.RawScholarshipRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipDocumentRepository;
@@ -71,6 +74,7 @@ public class ScholarshipAdminOverviewService {
 	private final ImageStorageService imageStorageService;
 	private final com.wishconnect.domain.user.repository.UserRepository userRepository;
 	private final ScholarshipReviewHoldService reviewHoldService;
+	private final TargetSchoolSuggester targetSchoolSuggester;
 
 	public AdminOverviewResponse overview() {
 		Map<String, Long> posterCountBySource = posterCountBySource();
@@ -194,7 +198,7 @@ public class ScholarshipAdminOverviewService {
 						value.getNecessity().name(), value.getValueInt(), value.getValueIntMax(),
 						value.getValueString(), value.isAutoExtracted(), value.getRefs().stream()
 								.map(ref -> new AdminScholarshipDetailResponse.RefData(ref.getRefId(), ref.getRefCode()))
-								.toList()))
+								.toList(), ConditionCriterionData.of(value)))
 				.toList();
 		List<AdminScholarshipDetailResponse.DocumentData> documents = scholarshipDocumentRepository
 				.findAllByScholarshipIdOrderByDisplayOrderAsc(scholarshipId).stream()
@@ -220,7 +224,8 @@ public class ScholarshipAdminOverviewService {
 		return new AdminScholarshipDetailResponse(scholarshipData(scholarship), raw, conditions, documents, timeline,
 				images,
 				RecruitmentStatusCheck.of(scholarship.getRecruitmentStatus(), scholarship.getApplicationStartAt(),
-						scholarship.getApplicationEndAt(), LocalDateTime.now()));
+						scholarship.getApplicationEndAt(), LocalDateTime.now()),
+				targetSchoolSuggester.suggest(scholarship));
 	}
 
 	public Page<AdminRawFailureResponse> failures(String keyword, String source, ParseStatus status,
@@ -351,6 +356,12 @@ public class ScholarshipAdminOverviewService {
 		var condition = subquery.from(com.wishconnect.domain.scholarship.entity.ScholarshipCondition.class);
 		subquery.select(cb.literal(1L)).where(cb.equal(condition.get("scholarship"), root));
 		var missingCondition = cb.and(activeStatus, cb.not(cb.exists(subquery)));
+		// 자격 정보 누락은 검수 대기 공고에서만 이상으로 본다(ScholarshipAnomalies.of 와 같은 규칙).
+		var held = cb.isNotNull(root.get("reviewHeldAt"));
+		var targetSchoolUnknown = cb.and(held,
+				cb.equal(root.get("targetSchoolScope"), TargetSchoolScope.UNKNOWN));
+		var eligibilityReview = cb.and(held,
+				cb.not(root.get("eligibilityDataStatus").in(ScholarshipAnomalies.REVIEWED_STATUSES)));
 		if (StringUtils.hasText(type)) {
 			return switch (type) {
 				case "EMPTY_TITLE" -> emptyTitle;
@@ -359,10 +370,13 @@ public class ScholarshipAdminOverviewService {
 				case "OPEN_BUT_ENDED" -> openEnded;
 				case "MISSING_LINK" -> missingLink;
 				case "MISSING_CONDITION" -> missingCondition;
+				case ScholarshipAnomalies.TARGET_SCHOOL_UNKNOWN -> targetSchoolUnknown;
+				case ScholarshipAnomalies.ELIGIBILITY_REVIEW_REQUIRED -> eligibilityReview;
 				default -> throw new CustomException(ErrorCode.INVALID_INPUT);
 			};
 		}
-		return cb.or(emptyTitle, missingProvider, dateReversed, openEnded, missingLink, missingCondition);
+		return cb.or(emptyTitle, missingProvider, dateReversed, openEnded, missingLink, missingCondition,
+				targetSchoolUnknown, eligibilityReview);
 	}
 
 	private AdminIntakeRowResponse toIntakeRow(RawScholarship raw) {
@@ -374,7 +388,7 @@ public class ScholarshipAdminOverviewService {
 	}
 
 	private List<String> anomalyTypes(Scholarship value) {
-		return com.wishconnect.domain.scholarship.util.ScholarshipAnomalies.of(value,
+		return ScholarshipAnomalies.of(value,
 				scholarshipConditionRepository.countByScholarshipId(value.getId()) > 0);
 	}
 
@@ -389,7 +403,12 @@ public class ScholarshipAdminOverviewService {
 				name(value.getEssayRequirement()), value.getEssayEvidence(), name(value.getInterviewRequirement()),
 				value.getInterviewEvidence(), value.getCreatedAt(), value.getUpdatedAt(), value.getDeletedAt(),
                 value.isPeriodLocked(), value.isTimelineLocked(),
-				value.isReviewHeld(), reviewHoldService.holdReasons(value));
+				value.isReviewHeld(), reviewHoldService.holdReasons(value),
+				AdminScholarshipDetailResponse.TargetSchoolData.of(value),
+				new AdminScholarshipDetailResponse.EligibilityStatusData(
+						value.getEligibilityDataStatus(), value.getNoRestrictionsEvidence()),
+				value.isEligibilityLocked(),
+				value.getPostingSchool() == null ? null : value.getPostingSchool().getName());
 	}
 
 	private String name(Enum<?> value) {

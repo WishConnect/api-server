@@ -819,4 +819,17 @@ class UnivNoticeLlmParserTest {
 				.contains("서류 발표 | 2026년 11월 24일\n면접 | 2026년 11월 28일");
 	}
 
+
+	@Test
+	@DisplayName("원문의 둥근 따옴표를 곧은 따옴표로 인용해도 근거로 인정한다")
+	void groundsEvidenceAcrossQuoteStyles() {
+		assertThat(UnivNoticeLlmParser.isEvidenceGrounded("학자금 지원구간이 \"기초생활수급자 ~ 6구간\"인 재학생",
+				"- 학자금 지원구간이 “기초생활수급자 ~ 6구간”인 재학생(초과학기생 제외)")).isTrue();
+		assertThat(UnivNoticeLlmParser.isEvidenceGrounded("학자금 지원구간 '가' 구간 이하", "학자금 지원구간 ‘가’ 구간 이하(중위소득 70% 이하)"))
+				.isTrue();
+		assertThat(UnivNoticeLlmParser.isEvidenceGrounded("학자금 지원구간 '나' 구간 이하", "학자금 지원구간 ‘가’ 구간 이하")).isFalse();
+		// 근거로 받아들인 만큼, 뒤에서 잘린 단서도 같은 기준으로 찾아야 한다.
+		assertThat(ConditionCriterionParser.isCutFromAlternative("지원구간 \"6구간\" 이하", "지원구간 “6구간” 이하 또는 차상위계층"))
+				.isTrue();
+	}
 }

@@ -130,4 +130,34 @@ class ScholarshipChangeFieldsTest {
 		assertThat(ScholarshipChangeFields.changed(Kind.AGGREGATE, old, current)).isEmpty();
 		assertThat(ScholarshipChangeFields.changed(Kind.AGGREGATE, current, old)).isEmpty();
 	}
+
+	@Test
+	@DisplayName("단위 기록이 없던 옛 조건과 새 조건은 내용만 비교하고, 양쪽에 있으면 단위 변경을 잡는다")
+	void comparesCriterionOnlyWhenBothRecorded() throws Exception {
+		String row = "{\"scholarship\":{},\"conditions\":[{\"valueInt\":300%s}]}";
+		JsonNode old = json(row.formatted(""));
+		JsonNode gpa = json(row.formatted(",\"criterion\":{\"metric\":\"GPA\",\"gpaScale\":4.5}"));
+		JsonNode sameGpa = json(row.formatted(",\"criterion\":{\"metric\":\"GPA\",\"gpaScale\":4.50}"));
+		JsonNode otherScale = json(row.formatted(",\"criterion\":{\"metric\":\"GPA\",\"gpaScale\":4.3}"));
+
+		assertThat(ScholarshipChangeFields.changed(Kind.AGGREGATE, old, gpa)).isEmpty();
+		assertThat(ScholarshipChangeFields.changed(Kind.AGGREGATE, gpa, sameGpa)).isEmpty();
+		assertThat(ScholarshipChangeFields.changed(Kind.AGGREGATE, gpa, otherScale)).containsExactly("conditions");
+	}
+
+	@Test
+	@DisplayName("대상 학교 키가 없는 옛 기록은 비교하지 않고, 있으면 학교·상태·잠금 변경을 요약한다")
+	void summarizesEligibility() throws Exception {
+		JsonNode old = json("{\"scholarship\":{}}");
+		JsonNode before = json("""
+				{"scholarship":{"targetSchool":{"scope":"UNKNOWN","schools":[],"evidence":null},
+				 "eligibilityStatus":{"dataStatus":"UNVERIFIED"},"eligibilityLocked":false}}""");
+		JsonNode after = json("""
+				{"scholarship":{"targetSchool":{"scope":"SPECIFIC","schools":[{"id":1}],"evidence":"건국대"},
+				 "eligibilityStatus":{"dataStatus":"EXTRACTED"},"eligibilityLocked":true}}""");
+
+		assertThat(ScholarshipChangeFields.changed(Kind.AGGREGATE, old, after)).isEmpty();
+		assertThat(ScholarshipChangeFields.summarize(Kind.AGGREGATE, before, after))
+				.isEqualTo("변경: 대상 학교, 자격 검수 상태(UNVERIFIED→EXTRACTED), 자격 정보 잠금(false→true)");
+	}
 }

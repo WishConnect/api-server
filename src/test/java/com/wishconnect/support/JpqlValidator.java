@@ -54,6 +54,16 @@ public final class JpqlValidator implements AutoCloseable {
 		this.sessionFactory = sources.buildMetadata().buildSessionFactory();
 	}
 
+	/** Specification 의 속성 이름·타입이 엔티티와 맞는지 본다. 틀리면 Hibernate 예외를 그대로 던진다. */
+	public <T> void validate(Class<T> entity, org.springframework.data.jpa.domain.Specification<T> specification) {
+		try (EntityManager entityManager = sessionFactory.createEntityManager()) {
+			var builder = entityManager.getCriteriaBuilder();
+			var query = builder.createQuery(entity);
+			query.where(specification.toPredicate(query.from(entity), query, builder));
+			entityManager.createQuery(query);
+		}
+	}
+
 	/** 해석에 실패하면 Hibernate 예외(예: PathElementException)를 그대로 던진다. */
 	public void validate(String jpql) {
 		try (EntityManager entityManager = sessionFactory.createEntityManager()) {

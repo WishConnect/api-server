@@ -9,6 +9,7 @@ import com.wishconnect.domain.scholarship.client.ScholarshipEndpoint;
 import com.wishconnect.domain.scholarship.config.ScholarshipApiProperties;
 import com.wishconnect.domain.scholarship.dto.ScholarshipEndpointSyncResponse;
 import com.wishconnect.domain.scholarship.dto.ScholarshipSyncResponse;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import com.wishconnect.domain.scholarship.entity.ParseStatus;
 import com.wishconnect.domain.scholarship.entity.RawScholarship;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
@@ -143,7 +144,10 @@ public class ScholarshipSyncService {
 		rawScholarshipRepository.save(rawScholarship);
 		deactivatePreviousParsedDataIfUnused(previouslyLinkedScholarship, scholarship);
 		replaceDocuments(scholarship, item.payload());
-		replaceConditions(scholarship, item.payload());
+		// source_id 에 원문 해시가 들어 있어, 이미 연결된 원본이면 원문이 그대로라는 뜻이다.
+		boolean sameSource = previouslyLinkedScholarship != null
+			&& Objects.equals(previouslyLinkedScholarship.getId(), scholarship.getId());
+		replaceConditions(scholarship, item.payload(), sameSource);
 	}
 
 	private void deactivatePreviousParsedDataIfUnused(Scholarship previousScholarship, Scholarship currentScholarship) {
@@ -179,7 +183,11 @@ public class ScholarshipSyncService {
 			return;
 		}
 		scholarshipDocumentRepository.deleteByScholarship(scholarship);
-		scholarshipConditionRepository.deleteByScholarship(scholarship);
+		if (!scholarship.isEligibilityLocked()) {
+			scholarshipConditionRepository.deleteByScholarship(scholarship);
+			// 조건만 지우고 "추출 완료"로 두면 다시 열렸을 때 제한 없는 공고처럼 보인다.
+			scholarship.resetEligibility(DataStatus.UNVERIFIED);
+		}
 		scholarship.softDelete();
 		scholarshipRepository.save(scholarship);
 	}
@@ -189,7 +197,25 @@ public class ScholarshipSyncService {
 		scholarshipDocumentRepository.saveAll(scholarshipMapper.toDocuments(scholarship, item));
 	}
 
-	private void replaceConditions(Scholarship scholarship, JsonNode item) {
+	/**
+	 * 공공데이터 필드로 조건을 다시 만든다. 잠긴 공고는 건드리지 않는다.
+	 *
+	 * <p>LLM 이 원문을 읽어 채운 조건은 원문이 그대로면 두고, 바뀌었으면 필드 값으로 되돌린 뒤 다시 확인받는다.
+	 */
+	private void replaceConditions(Scholarship scholarship, JsonNode item, boolean sameSource) {
+		if (scholarship.isEligibilityLocked()) {
+			if (!sameSource) {
+				log.info("[ScholarshipSync] 자격 정보 잠금 — 원문이 바뀌었지만 조건을 유지합니다. scholarshipId={}",
+					scholarship.getId());
+			}
+			return;
+		}
+		if (scholarship.getEligibilityDataStatus() != DataStatus.UNVERIFIED) {
+			if (sameSource) {
+				return;
+			}
+			scholarship.resetEligibility(DataStatus.REVIEW_REQUIRED);
+		}
 		scholarshipConditionRepository.deleteByScholarship(scholarship);
 		scholarshipConditionRepository.saveAll(scholarshipMapper.toConditions(scholarship, item));
 	}

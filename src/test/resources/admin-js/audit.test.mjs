@@ -165,3 +165,32 @@ test('새로 남기는 작업 이름(로그인·LLM·실패 요청·동기화)',
 		assert.deepEqual(plain(A.actionView(code)), {known: true, label: name, code});
 	}
 });
+
+test('조건 단위는 저장 규약을 풀어 읽고, 단위를 모르면 아무 말도 붙이지 않는다', () => {
+	const gpa = {conditionType: 'ACADEMIC_CRITERIA', necessity: 'REQUIRED', operator: 'GTE', valueInt: 350, valueString: '평점 3.5 이상',
+		criterion: {status: 'STRUCTURED', metric: 'GPA', academicPeriod: 'PREVIOUS_SEMESTER', gpaScale: 4.5}};
+	assert.equal(A.criterionText(gpa), '평점 3.5 이상 / 4.5 만점, 직전 학기');
+	assert.equal(A.criterionText({valueInt: 350, criterion: null}), '');
+	assert.equal(A.criterionText({valueInt: 350, criterion: {status: null}}), '');
+	assert.equal(A.criterionText({criterion: {status: 'UNSUPPORTED'}}), '자동 판정 불가');
+	assert.equal(A.criterionText({criterion: {status: 'STRUCTURED', residenceSubject: 'GUARDIAN', residenceBasis: 'REGISTERED_ADDRESS', residenceMinMonths: 12}}),
+		'보호자, 주민등록지, 12개월 이상 거주');
+});
+
+test('단위만 바뀌어도 조건 변경으로 보고, 단위 기록이 없던 옛 기록과는 비교하지 않는다', () => {
+	const snapshot = criterion => ({scholarship: {}, conditions: [Object.assign({conditionType: 'ACADEMIC_CRITERIA', valueInt: 350, valueString: '3.5'}, criterion && {criterion})]});
+	const gpa = snapshot({status: 'STRUCTURED', metric: 'GPA', gpaScale: 4.5});
+	assert.equal(A.diffSnapshots(gpa, snapshot({status: 'STRUCTURED', metric: 'GPA', gpaScale: 4.3})).changes.length, 1);
+	assert.equal(A.diffSnapshots(gpa, snapshot({status: 'STRUCTURED', metric: 'GPA', gpaScale: '4.50'})).changes.length, 0);
+	assert.equal(A.diffSnapshots(snapshot(null), gpa).changes.length, 0);
+});
+
+test('대상 학교·검수 상태·잠금은 한글로 비교하고, 키가 없던 옛 기록은 건너뛴다', () => {
+	const before = {scholarship: {targetSchool: {scope: 'UNKNOWN', schools: [], evidence: null}, eligibilityStatus: {dataStatus: 'UNVERIFIED'}, eligibilityLocked: false}};
+	const after = {scholarship: {targetSchool: {scope: 'SPECIFIC', schools: [{id: 1, name: '건국대학교'}], evidence: '건국대 재학생'},
+		eligibilityStatus: {dataStatus: 'EXTRACTED'}, eligibilityLocked: true}};
+	const rows = plain(A.diffSnapshots(before, after).changes).map(c => [c.label, c.before, c.after]);
+	assert.deepEqual(rows, [['대상 학교', '미확인', '특정 대학: 건국대학교 · 근거 "건국대 재학생"'],
+		['자격 검수 상태', '미검증', '검수 완료'], ['자격 정보 잠금', '아니오', '예']]);
+	assert.equal(A.diffSnapshots({scholarship: {}}, after).changes.length, 0);
+});

@@ -1,10 +1,13 @@
 package com.wishconnect.domain.scholarship.util;
 
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.springframework.util.StringUtils;
 
 /**
@@ -15,7 +18,27 @@ import org.springframework.util.StringUtils;
  */
 public final class ScholarshipAnomalies {
 
+	/** 지원 대상 학교를 원문에서 확인하지 못함. */
+	public static final String TARGET_SCHOOL_UNKNOWN = "TARGET_SCHOOL_UNKNOWN";
+	/** 자격 조건을 원문으로 확정하지 못함. */
+	public static final String ELIGIBILITY_REVIEW_REQUIRED = "ELIGIBILITY_REVIEW_REQUIRED";
+	/** 원문 검증이 끝난 상태. 나머지는 검수가 필요하다. */
+	public static final Set<DataStatus> REVIEWED_STATUSES = Set.of(DataStatus.EXTRACTED, DataStatus.NO_RESTRICTIONS);
+
 	private ScholarshipAnomalies() {
+	}
+
+	/**
+	 * 자격 정보에서 빠진 것. 공개 여부와 무관하게 판단한다.
+	 *
+	 * <p>{@link #of} 는 이 사유를 검수 대기 공고에만 붙인다. 기존 공개 공고는 모두 미확인으로 시작하므로
+	 * 그대로 붙이면 전체가 이상 목록에 오른다. 공개 공고는 재점검 화면이 따로 보여 준다.
+	 */
+	public static List<String> eligibilityIssues(Scholarship value) {
+		List<String> result = new ArrayList<>();
+		if (value.getTargetSchoolScope() == TargetSchoolScope.UNKNOWN) result.add(TARGET_SCHOOL_UNKNOWN);
+		if (!REVIEWED_STATUSES.contains(value.getEligibilityDataStatus())) result.add(ELIGIBILITY_REVIEW_REQUIRED);
+		return List.copyOf(result);
 	}
 
 	/**
@@ -36,6 +59,7 @@ public final class ScholarshipAnomalies {
 			result.add("MISSING_LINK");
 		}
 		if (recruiting && !hasCondition) result.add("MISSING_CONDITION");
+		if (value.isReviewHeld()) result.addAll(eligibilityIssues(value));
 		return List.copyOf(result);
 	}
 }

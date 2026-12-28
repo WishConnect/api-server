@@ -13,7 +13,7 @@
 	}
 
 	const PAGE_SIZE = 20;
-	const pageNo = {intake: 0, failures: 0, anomaly: 0, scholarship: 0, always: 0, duplicate: 0, image: 0,
+	const pageNo = {intake: 0, failures: 0, anomaly: 0, recheck: 0, scholarship: 0, always: 0, duplicate: 0, image: 0,
 		report: 0, inquiry: 0, jobs: 0, jobFailures: 0, audit: 0};
 	let currentPage = null;
 
@@ -56,7 +56,7 @@
 	const sourceHtml = source => '<span class="mono" title="수집 출처 코드">' + esc(source || 'MANUAL') + '</span>';
 	const deletedBadge = row => '<span class="badge b-danger" title="' + esc(label('deleteKind', row.deleteKind, '')) + '">내려짐</span>';
 	/** 검수 대기 사유를 사람이 읽는 말로. 데이터 이상 코드는 anomaly 사전에서 찾는다. */
-	const holdReasonText = codes => (codes || []).map(code => label('holdReason', code, '') || label('anomaly', code)).join(', ');
+	const holdReasonText = codes => (codes || []).map(code => (L.holdReason[code] || label('anomaly', code))).join(', ');
 	const heldBadge = row => row.reviewHeld ? ' <span class="badge b-warning" title="' +
 		esc(holdReasonText(row.holdReasons) || '배치 끝에 자동 공개 예정') + '">검수 대기</span>' : '';
 
@@ -257,6 +257,8 @@
 	/** 패널 id → 지금 보여 주는 대상. 쓰기 작업 뒤 같은 대상을 다시 불러온다. */
 	const panels = {};
 
+	const targetUnknown = s => !s.targetSchool || s.targetSchool.scope === 'UNKNOWN';
+
 	function scholarshipDetailHtml(data) {
 		const s = data.scholarship, check = data.statusCheck;
 		const conditions = data.conditions || [], documents = data.documents || [], images = data.images || [], raws = data.rawScholarships || [];
@@ -278,7 +280,8 @@
 			esc(fmt.tsKst(s.deletedAt)) + '</div>' : '';
 		const heldNotice = !deleted && s.reviewHeld ? '<div class="notice warn banner"><b>검수 대기 중인 새 장학금입니다.</b> 아직 사용자에게 보이지 않습니다.' +
 			((s.holdReasons || []).length ? ' 남은 사유: ' + esc(holdReasonText(s.holdReasons)) + '.' : ' 다음 일일 배치 끝에 자동 공개됩니다.') +
-			' 중복 후보는 병합·중복 아님 처리 때, 데이터 이상은 고친 뒤 다음 배치에서 풀립니다. 바로 내보내려면 [공개]를 누르세요.</div>' : '';
+			' 중복 후보는 병합·중복 아님 처리 때, 데이터 이상은 고친 뒤 다음 배치에서 풀립니다. ' +
+			(targetUnknown(s) ? '대상 학교를 지정해야 공개할 수 있습니다. [통합 수정]에서 지정하세요.</div>' : '바로 내보내려면 [공개]를 누르세요.</div>') : '';
 		const checkNotice = check && !check.consistent && !deleted ? '<div class="notice warn banner"><b>모집 상태와 날짜가 맞지 않습니다.</b><ul>' +
 			check.warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul></div>' : '';
 		const info = '<div class="detail-section"><h3>기본 정보</h3><dl class="kv">' +
@@ -304,10 +307,7 @@
 			(safeUrl(image.previewUrl) ? '<img class="thumb" alt="" loading="lazy" src="' + esc(image.previewUrl) + '">' : '') +
 			'<div class="text-sm text-muted truncate" title="' + esc(image.sourceUrl || '') + '">' + esc(image.originalName || label('targetType', image.imageType, '이미지')) +
 			' · 원본 ' + esc(image.sourceUrl || '-') + '</div>').join('') : '<p class="text-muted text-sm">없음</p>') + '</div>';
-		const conditionHtml = '<div class="detail-section"><h3>지원 조건 ' + conditions.length + '개</h3>' + (conditions.length ? conditions.map(c =>
-			'<div class="box"><b>' + esc(label('conditionType', c.conditionType)) + '</b> · ' + esc(label('necessity', c.necessity)) + ' · ' +
-			esc(label('operator', c.operator)) + (c.autoExtracted ? ' <span class="badge" title="LLM 이 자동으로 뽑은 조건">자동</span>' : '') +
-			'<br>' + esc(c.valueString || [c.valueInt, c.valueIntMax].filter(v => v != null).join(' ~ ') || '-') + '</div>').join('')
+		const conditionHtml = '<div class="detail-section"><h3>지원 조건 ' + conditions.length + '개</h3>' + (conditions.length ? conditions.map(WC.eligibility.conditionBoxHtml).join('')
 			: '<p class="text-muted text-sm">없음</p>') + '</div>';
 		const documentHtml = '<div class="detail-section"><h3>제출서류 ' + documents.length + '개</h3>' + (documents.length ? '<ul class="summary-list">' +
 			documents.map(d => '<li>' + esc(d.name) + (d.essay ? ' <span class="badge b-info">자기소개서</span>' : '') +
@@ -319,7 +319,7 @@
 			(safeUrl(r.sourceUrl) ? '<p style="margin-bottom:var(--sp-1)">' + link(r.sourceUrl, '원문 사이트') + '</p>' : '') +
 			'<div class="raw">' + esc(r.rawHtml || (r.rawJson ? JSON.stringify(r.rawJson, null, 2) : '원문 없음')) + '</div></details>').join('')
 			: '<p class="text-muted text-sm">수기 등록이라 원문이 없습니다.</p>') + '</div>';
-		return head + deletedNotice + heldNotice + checkNotice + info + scheduleHtml + text + imageHtml + conditionHtml + documentHtml + rawHtml;
+		return head + deletedNotice + heldNotice + checkNotice + info + WC.eligibility.detailHtml(s, data.targetSchoolSuggestion) + scheduleHtml + text + imageHtml + conditionHtml + documentHtml + rawHtml;
 	}
 
 	function bindScholarshipActions(root, data) {
@@ -472,8 +472,9 @@
 			'<input type="hidden" data-field="refIds" value="' + esc(refs.filter(r => r.refId != null).map(r => r.refId).join(',')) + '">' +
 			'<input type="hidden" data-field="refCodes" value="' + esc(refs.filter(r => r.refCode).map(r => r.refCode).join(',')) + '">' +
 			(refs.length ? '<span class="badge" title="기존 참조 ' + esc(refs.map(r => r.refCode || r.refId).join(', ')) + '">참조 ' + refs.length + '</span>' : '') +
-			'<button type="button" class="btn btn-sm btn-danger-ghost" data-remove>삭제</button>';
+			'<button type="button" class="btn btn-sm btn-danger-ghost" data-remove>삭제</button>' + WC.eligibility.criterionHtml(value);
 		row.querySelector('[data-remove]').onclick = () => row.remove();
+		WC.eligibility.bindCriterion(row);
 		return row;
 	}
 
@@ -894,7 +895,8 @@
 				valueString: get('valueString').value.trim(),
 				valueInt: get('valueInt').value === '' ? null : Number(get('valueInt').value),
 				valueIntMax: get('valueIntMax').value === '' ? null : Number(get('valueIntMax').value),
-				refLabels: list(get('refLabels').value), refIds: list(get('refIds').value).map(Number), refCodes: list(get('refCodes').value)
+				refLabels: list(get('refLabels').value), refIds: list(get('refIds').value).map(Number), refCodes: list(get('refCodes').value),
+				criterion: WC.eligibility.readCriterion(row)
 			};
 		});
 		const documents = [...root.querySelectorAll('[data-kind="document"]')].map((row, index) => {
@@ -902,6 +904,9 @@
 			if (!get('name').value.trim()) mark(get('name'), (index + 1) + '번째 서류의 이름을 입력하세요.');
 			return {name: get('name').value.trim(), essay: get('essay').checked, displayOrder: index, downloadUrl: textOrNull(get('downloadUrl').value)};
 		});
+		const eligibility = WC.eligibility.editorIn(root);
+		const eligibilityProblem = eligibility && eligibility.problem();
+		if (eligibilityProblem) mark(eligibilityProblem.el, eligibilityProblem.message);
 		const schedule = scheduleEditorIn(root);
 		const scheduleResult = schedule ? schedule.collect() : null;
 		if (scheduleResult) scheduleResult.errors.forEach(e => mark(e.el, e.message));
@@ -928,6 +933,7 @@
 		// 일정 섹션을 건드리지 않았어도 불러온 일정을 그대로 보낸다(생략하면 서버는 "유지"로 본다). 모두 지웠을 때만 [].
 		if (scheduleResult) payload.timeline = scheduleResult.timeline;
 		if (schedule && schedule.periodLocked() !== undefined) payload.periodLocked = schedule.periodLocked();
+		if (eligibility && eligibility.payload()) payload.eligibility = eligibility.payload();
 		return Object.assign(payload, extra);
 	}
 
@@ -936,7 +942,7 @@
 		body.noValidate = true;
 		body.innerHTML = (rawText != null ? '<div class="notice neutral">원문은 읽기 전용입니다. 원문을 보며 아래 칸을 채우세요.</div>' +
 			'<details style="margin-bottom:var(--sp-3)"><summary>수집 원문 보기</summary><div class="raw">' + esc(rawText || '원문 없음') + '</div></details>' : '') +
-			'<div class="form-grid">' + fieldsHtml(values, mode) + '</div>' +
+			'<div class="form-grid">' + fieldsHtml(values, mode) + '</div><div class="sub-form" data-eligibility-slot></div>' +
 			'<div class="sub-form"><div class="sub-form-head"><h3>지원 조건</h3><button type="button" class="btn btn-sm" data-add="condition">조건 추가</button></div><div class="edit-list" data-list="condition"></div></div>' +
 			'<div class="sub-form"><div class="sub-form-head"><h3>제출서류</h3><button type="button" class="btn btn-sm" data-add="document">서류 추가</button></div><div class="edit-list" data-list="document"></div></div>';
 		const conditionList = body.querySelector('[data-list="condition"]'), documentList = body.querySelector('[data-list="document"]');
@@ -944,6 +950,7 @@
 		(detail ? detail.documents || [] : []).forEach(d => documentList.appendChild(documentRow(d)));
 		body.querySelector('[data-add="condition"]').onclick = () => conditionList.appendChild(conditionRow());
 		body.querySelector('[data-add="document"]').onclick = () => documentList.appendChild(documentRow());
+		WC.eligibility.mount(body.querySelector('[data-eligibility-slot]'), detail ? values : {}, detail && detail.targetSchoolSuggestion);
 		if (mode === 'edit') mountSchedule(body, {mode, detail});
 		body.addEventListener('submit', event => event.preventDefault());
 		return body;
@@ -1002,14 +1009,15 @@
 		return String(value);
 	}
 	const conditionText = c => label('conditionType', c.conditionType, '유형 없음') + ' · ' + label('necessity', c.necessity) + ' · ' +
-		label('operator', c.operator) + ' · ' + (c.valueString || '') + ([c.valueInt, c.valueIntMax].some(v => v != null) ? ' (' + [c.valueInt, c.valueIntMax].filter(v => v != null).join('~') + ')' : '');
+		label('operator', c.operator) + ' · ' + (c.valueString || '') + ([c.valueInt, c.valueIntMax].some(v => v != null) ? ' (' + [c.valueInt, c.valueIntMax].filter(v => v != null).join('~') + ')' : '') +
+		' · ' + (WC.audit.criterionText(c) || '단위 미확인');
 	const documentText = d => d.name + (d.essay ? ' (자기소개서)' : '') + (d.downloadUrl ? ' · 양식 링크' : '');
 
 	/** 저장 전 비교: 바뀐 필드만 [이름, 이전, 이후] 로. 조건·서류는 추가·삭제된 항목으로. */
 	function diffPayload(before, after) {
 		const rows = [];
 		Object.keys(after).forEach(key => {
-			if (['conditions', 'documents', 'source', 'imageSourceUrl', 'timeline', 'periodLocked'].includes(key)) return;
+			if (['conditions', 'documents', 'source', 'imageSourceUrl', 'timeline', 'periodLocked', 'eligibility'].includes(key)) return;
 			const a = before[key] == null || before[key] === '' ? null : before[key], b = after[key] == null || after[key] === '' ? null : after[key];
 			if (JSON.stringify(a) !== JSON.stringify(b)) rows.push([FIELD_BY_NAME[key] ? FIELD_BY_NAME[key].label : key, displayValue(key, a), displayValue(key, b), key]);
 		});
@@ -1030,6 +1038,10 @@
 		return rows;
 	}
 
+	/** 저장 실패 문구에 고칠 위치를 붙인다. 조건 오류와 선발 일정 오류는 data 모양으로 구분한다. */
+	const saveError = (form, schedule, error) => error.data && (error.data.reason || error.data.reasons) ? WC.eligibility.describeServerError(form, error)
+		: schedule ? schedule.showServerError(error) : error;
+
 	/** 통합 수정({scholarshipId}) 또는 원문 수기 정제({rawId}). */
 	async function openEdit({scholarshipId, rawId}) {
 		let detail = null, raw = null;
@@ -1043,8 +1055,10 @@
 		if (raw && raw.scholarship) { detail = raw.scholarship; scholarshipId = raw.scholarshipId; }
 		const mode = scholarshipId ? 'edit' : 'refine';
 		const s = detail ? detail.scholarship : {title: '', scholarshipType: 'EXTERNAL', homepageUrl: raw.sourceUrl, detailUrl: raw.sourceUrl};
-		const rawText = raw ? (raw.rawHtml || (raw.rawJson ? JSON.stringify(raw.rawJson, null, 2) : '')) : null;
-		const body = editBody(s, mode, mode === 'refine' ? rawText : null, detail);
+		// 검수하면서 원문과 저장값을 견줄 수 있게 통합 수정에서도 원문을 보여 준다.
+		const original = raw || ((detail && detail.rawScholarships) || [])[0];
+		const rawText = original ? (original.rawHtml || (original.rawJson ? JSON.stringify(original.rawJson, null, 2) : '')) : null;
+		const body = editBody(s, mode, rawText, detail);
 		const sourceExtra = raw && mode === 'refine' ? {source: {sourceUrl: raw.sourceUrl, rawHtml: raw.rawHtml}} : {source: null};
 		const baseline = collectForm(body, mode, sourceExtra, {validate: false});
 		const readWarnings = bindStatusWarning(body);
@@ -1057,11 +1071,10 @@
 				const payload = collectForm(body, mode, sourceExtra);
 				const path = mode === 'edit' ? '/api/v1/scholarships/manual/' + scholarshipId + '/full' : '/api/v1/scholarships/admin/raw/' + raw.rawId + '/manual';
 				const schedule = scheduleEditorIn(body);
-				const save = () => api(path, {method: mode === 'edit' ? 'PUT' : 'POST', body: payload})
-					.catch(error => { throw schedule ? schedule.showServerError(error) : error; });
+				const save = () => api(path, {method: mode === 'edit' ? 'PUT' : 'POST', body: payload}).catch(error => { throw saveError(body, schedule, error); });
 				let result;
 				if (mode === 'edit') {
-					const rows = diffPayload(baseline, payload);
+					const rows = diffPayload(baseline, payload).concat(WC.eligibility.editorIn(body).diffRows());
 					if (!rows.length) { ui.toast('바뀐 내용이 없습니다.', 'info'); return false; }
 					const warnings = readWarnings();
 					const scheduleWarnings = schedule ? schedule.warnings() : [];
@@ -1336,6 +1349,72 @@
 			]) + '</tr>').join('') : view.row(6, view.emptyHtml('탐지된 이상이 없습니다.', '필터를 바꿔 보세요.'));
 		}, {colspan: 6, what: '이상 데이터를'});
 		body.querySelectorAll('[data-anomaly-open]').forEach(button => button.onclick = () => openInAllPage(Number(button.dataset.anomalyOpen)));
+	}
+
+	/* ---------- 공개된 공고 재점검 */
+
+	const checkedRecheckIds = () => [...document.querySelectorAll('#recheckRows [data-recheck-id]:checked')].map(box => Number(box.dataset.recheckId));
+	function updateRecheckButton() {
+		const count = checkedRecheckIds().length;
+		$('holdRecheck').disabled = !count;
+		$('holdRecheck').textContent = count ? '선택 ' + count + '건 검수 대기 미리보기' : '선택 검수 대기 미리보기';
+	}
+
+	async function loadRecheck() {
+		const body = $('recheckRows');
+		await view.load(body, async () => {
+			const data = await api(qs('/api/v1/scholarships/admin/recheck', {issue: $('recheckIssue').value,
+				activeOnly: $('recheckActiveOnly').checked, page: pageNo.recheck, size: PAGE_SIZE}));
+			$('recheckCounts').innerHTML = '<span class="badge b-warning">대상 학교 미확인 ' + fmt.num(data.targetSchoolUnknownCount) + '건</span> ' +
+				'<span class="badge b-warning">검수 완료 전 ' + fmt.num(data.reviewRequiredCount) + '건</span>';
+			renderPager('recheckPager', data.items, 'recheck', loadRecheck);
+			return data.items.content.length ? data.items.content.map(row => '<tr><td class="check-col"><input type="checkbox" data-recheck-id="' + row.scholarshipId +
+				'" aria-label="장학금 #' + row.scholarshipId + ' 선택"></td>' + cells([
+				scholarshipLink(row.scholarshipId, '#' + row.scholarshipId + ' ' + (row.title || '(제목 없음)')) + '<span class="cell-sub">' + esc(row.provider || '기관 없음') + '</span>',
+				badge('recruitment', row.recruitmentStatus), badge('targetSchoolScope', row.targetSchoolScope), badge('eligibilityStatus', row.eligibilityDataStatus),
+				fmt.num(row.scrapCount), fmt.num(row.openEssayCount),
+				'<button type="button" class="btn btn-sm" data-recheck-edit="' + row.scholarshipId + '">통합 수정</button>'
+			]) + '</tr>').join('') : view.row(8, view.emptyHtml('재점검할 공고가 없습니다.', '마감된 공고까지 보려면 [모집 중만]을 끄세요.'));
+		}, {colspan: 8, what: '재점검 대상을'});
+		$('recheckCheckAll').checked = false;
+		updateRecheckButton();
+		body.querySelectorAll('[data-recheck-id]').forEach(box => box.onchange = updateRecheckButton);
+		body.querySelectorAll('[data-recheck-edit]').forEach(button => button.onclick = () => openEdit({scholarshipId: Number(button.dataset.recheckEdit)}));
+		bindOpenScholarship(body);
+	}
+
+	/** 미리보기로 영향을 먼저 보여 주고, 확인해야 실제로 검수 대기로 돌린다. */
+	async function holdRecheckRows() {
+		const ids = checkedRecheckIds();
+		if (!ids.length) return;
+		const path = '/api/v1/scholarships/admin/recheck/hold';
+		const skipText = {NOT_FOUND: '없거나 내려간 공고', ALREADY_HELD: '이미 검수 대기', NO_ISSUE: '자격 정보 확인 끝남'};
+		let preview;
+		try {
+			preview = await api(path, {method: 'POST', body: {scholarshipIds: ids, dryRun: true}});
+		} catch (error) {
+			ui.toast(WC.errorText(error), 'error');
+			return;
+		}
+		const skipped = preview.skipped.map(row => '#' + row.scholarshipId + ' ' + (skipText[row.reason] || row.reason));
+		if (!preview.held.length) {
+			ui.notify('검수 대기로 돌릴 공고가 없습니다', '<div class="notice neutral">' + esc(skipped.join(', ')) + '</div>');
+			return;
+		}
+		const result = await ui.confirmAction({
+			title: '공개 공고를 검수 대기로 전환', size: 'lg', confirmLabel: preview.held.length + '건 숨기기',
+			summary: ['<b>' + preview.held.length + '건</b>이 추천, 검색, 상세에서 바로 사라집니다.',
+				'스크랩 <b>' + fmt.num(preview.scrapCount) + '건</b>과 완료하지 않은 자소서 <b>' + fmt.num(preview.openEssayCount) + '건</b>이 사용자 목록에서 보이지 않게 됩니다(데이터는 남습니다).',
+				skipped.length ? '건너뜀: ' + esc(skipped.join(', ')) : ''].filter(Boolean),
+			extraHtml: '<div class="table-wrap" style="max-height:280px"><table><thead><tr><th>장학금</th><th>사유</th><th>스크랩</th><th>미완료 자소서</th></tr></thead><tbody>' +
+				preview.held.map(row => '<tr>' + cells(['#' + row.scholarshipId + ' ' + esc(row.title || '(제목 없음)'), esc(holdReasonText(row.issues)),
+					fmt.num(row.scrapCount), fmt.num(row.openEssayCount)]) + '</tr>').join('') + '</tbody></table></div>',
+			reversible: 'yes', reversibleText: '대상 학교를 지정한 뒤 상세의 [공개]로 한 건씩 다시 보이게 할 수 있습니다.',
+			onConfirm: () => api(path, {method: 'POST', body: {scholarshipIds: preview.held.map(row => row.scholarshipId), dryRun: false}})
+		});
+		if (!result) return;
+		ui.toast(result.held.length + '건을 검수 대기로 돌렸습니다.');
+		afterWrite({reload: loadRecheck});
 	}
 
 	/** 다른 화면에서 전체 장학금 화면으로 넘어가 그 장학금을 연다. */
@@ -2310,6 +2389,11 @@
 
 	/** 검수 대기 공개. 남은 사유가 있어도 사람이 확인한 것으로 보고 푼다. */
 	function publishHeldScholarship(s) {
+		if (targetUnknown(s)) {
+			return ui.modal({title: '대상 학교를 먼저 지정하세요', confirmLabel: '통합 수정 열기',
+				body: '<div class="notice warn">대상 학교를 모르는 공고는 다른 학교 학생에게 추천될 수 있어 공개할 수 없습니다.</div>',
+				onConfirm: () => { openEdit({scholarshipId: s.id}); }});
+		}
 		const reasons = holdReasonText(s.holdReasons);
 		return ui.confirmAction({
 			title: '검수 대기 공개', confirmLabel: '공개',
@@ -2355,6 +2439,7 @@
 		$('manualFields').innerHTML = fieldsHtml({scholarshipType: 'EXTERNAL'}, 'create');
 		bindStatusWarning($('manualFields'));
 		mountSchedule($('manualFields'), {mode: 'create'});
+		WC.eligibility.mount($('manualForm').querySelector('[data-eligibility-slot]'));
 		$('manualConditions').innerHTML = '';
 		$('manualDocuments').innerHTML = '';
 	}
@@ -2380,7 +2465,7 @@
 				afterWrite({});
 			} catch (error) {
 				const schedule = scheduleEditorIn(form);
-				ui.toast(WC.errorText(schedule ? schedule.showServerError(error) : error), 'error');
+				ui.toast(WC.errorText(saveError(form, schedule, error)), 'error');
 			}
 		}, '등록 중…');
 	}
@@ -2437,6 +2522,7 @@
 		intake: {title: '신규 수집', load: loadIntake},
 		failures: {title: '실패 재처리', load: loadFailures},
 		anomaly: {title: '데이터 이상', load: loadAnomalies},
+		recheck: {title: '공개 공고 재점검', load: loadRecheck},
 		all: {title: '전체 장학금', load: loadScholarships},
 		always: {title: '상시모집', load: loadAlways},
 		duplicate: {title: '중복 판정', load: loadDuplicates},
@@ -2466,7 +2552,7 @@
 	}
 
 	function reloadCurrentList() {
-		const reloaders = {intake: loadIntake, failures: loadFailures, anomaly: loadAnomalies, all: loadScholarships, always: loadAlways,
+		const reloaders = {intake: loadIntake, failures: loadFailures, anomaly: loadAnomalies, recheck: loadRecheck, all: loadScholarships, always: loadAlways,
 			duplicate: loadDuplicates, images: loadImages, reports: () => showReportTab(reportTab), audit: loadAudit};
 		if (reloaders[currentPage]) reloaders[currentPage]();
 	}
@@ -2541,6 +2627,13 @@
 		});
 		click('refreshAnomalies', () => loadAnomalies());
 		search('searchAnomalies', 'anomaly', loadAnomalies);
+		click('refreshRecheck', () => loadRecheck());
+		click('holdRecheck', button => ui.busy(button, holdRecheckRows, '확인 중…').then(updateRecheckButton));
+		['recheckIssue', 'recheckActiveOnly'].forEach(id => $(id).addEventListener('change', () => { pageNo.recheck = 0; loadRecheck(); }));
+		$('recheckCheckAll').addEventListener('change', event => {
+			document.querySelectorAll('#recheckRows [data-recheck-id]').forEach(box => box.checked = event.target.checked);
+			updateRecheckButton();
+		});
 		search('searchScholarships', 'scholarship', loadScholarships);
 		$('includeDeleted').addEventListener('change', () => { pageNo.scholarship = 0; loadScholarships(); });
 		$('reviewHeldOnly').addEventListener('change', () => { pageNo.scholarship = 0; loadScholarships(); });

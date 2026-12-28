@@ -102,7 +102,8 @@ public class RegionConditionBackfillService {
 					.valueString(evidence)
 					.autoExtracted(true)
 					.build();
-			condition.applyRefs(refs);
+			StructuredConditionFactory.applyReferences(condition, labels, refs,
+					refResolver.resolvesAll(ConditionType.REGION_RESIDENCY, labels));
 			scholarshipConditionRepository.save(condition);
 		}
 

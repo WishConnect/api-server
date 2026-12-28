@@ -155,6 +155,14 @@
 		},
 		necessity: {REQUIRED: '필수 자격', PREFERRED: '우대'},
 		operator: {EQ: '같음', IN: '다음 중 하나', GTE: '이상', LTE: '이하', BETWEEN: '범위'},
+		/** 조건의 단위·비교 기준(서버 EligibilityCriteria). */
+		criterionStatus: {STRUCTURED: '자동 판정 가능', UNSUPPORTED: '자동 판정 불가'},
+		metric: {GPA: '평점', EARNED_CREDITS: '이수 학점', PERCENTILE: '백분위', GRADE_YEAR: '학년', SEMESTER: '학기', INCOME_BRACKET: '학자금 지원구간'},
+		academicPeriod: {PREVIOUS_SEMESTER: '직전 학기', CUMULATIVE: '전체 학기'},
+		residenceSubject: {APPLICANT: '본인', GUARDIAN: '보호자'},
+		residenceBasis: {REGISTERED_ADDRESS: '주민등록지', RESIDENCE: '실거주지', ORIGIN: '출신지'},
+		targetSchoolScope: {UNKNOWN: '미확인', SPECIFIC: '특정 대학', PARTIAL: '일부 대학(목록 없음)', NATIONWIDE: '전국 대학'},
+		eligibilityStatus: {UNVERIFIED: '미검증', REVIEW_REQUIRED: '확인 필요', EXTRACTED: '검수 완료', NO_RESTRICTIONS: '검수 완료(제한 없음)'},
 		channel: {ONLINE: '온라인', EMAIL: '이메일', POST: '우편', VISIT: '방문', FAX: '팩스', MIXED: '여러 방법', THIRD_PARTY: '외부 기관 경유'},
 		requirement: {REQUIRED: '필수', CONDITIONAL: '조건부', NOT_REQUIRED: '없음'},
 		/** 선발 일정 단계. CUSTOM 이 아닌 단계는 표시명을 비우면 이 이름이 들어간다(서버 TimelineStageCode 와 같음). */
@@ -183,7 +191,8 @@
 			SAVE: '저장 실패', STEP_ERROR: '단계 전체 실패', OTHER: '기타'},
 		anomaly: {
 			EMPTY_TITLE: '제목 없음', MISSING_PROVIDER: '기관 없음', DATE_REVERSED: '기간 역전',
-			OPEN_BUT_ENDED: '마감 지난 모집 중', MISSING_LINK: '링크 없음', MISSING_CONDITION: '조건 없음'
+			OPEN_BUT_ENDED: '마감 지난 모집 중', MISSING_LINK: '링크 없음', MISSING_CONDITION: '조건 없음',
+			TARGET_SCHOOL_UNKNOWN: '대상 학교 미확인', ELIGIBILITY_REVIEW_REQUIRED: '자격 조건 검토 필요'
 		},
 		/** 검수 대기(보류) 사유. 데이터 이상 코드는 anomaly 사전으로 읽는다. */
 		holdReason: {DEDUP_NOT_CHECKED: '중복 검사 전', DUPLICATE_PENDING: '중복 후보 판정 대기'},
@@ -200,7 +209,7 @@
 			ENRICH_TRIGGER: '상세·첨부·포스터 자동 보완 실행', MERGE_DETECT_TRIGGER: '중복 탐지 실행', SCHOLARSHIP_MERGE: '중복 병합',
 			SCHOLARSHIP_MERGE_REJECT: '중복 아님 처리', MERGE_CANDIDATE_REOPEN: '중복 아님 취소', AUDIT_RESTORE: '작업 기록 복구',
 			RAW_SCHOLARSHIP_DISMISS: '원문 만료 처리', RAW_SCHOLARSHIP_RESTORE: '원문 만료 되돌리기',
-			SCHOLARSHIP_PUBLISH: '검수 대기 공개',
+			SCHOLARSHIP_PUBLISH: '검수 대기 공개', SCHOLARSHIP_HOLD: '검수 대기 전환',
 			ADMIN_LOGIN_SUCCESS: '관리자 로그인', ADMIN_LOGIN_FAILURE: '로그인 실패', ADMIN_LOGIN_LOCKED: '로그인 잠금', ADMIN_LOGOUT: '로그아웃',
 			LLM_PARSE_TRIGGER: '공지 LLM 파싱·재처리', KOSAF_CONDITION_TRIGGER: '공공데이터 조건 보강(LLM)',
 			ADMIN_REQUEST_FAILED: '실패한 요청', MERGE_CANDIDATE_FAILED: '일괄 처리 실패 후보',
@@ -216,6 +225,8 @@
 			amount: '지원 금액', homepageUrl: '홈페이지 URL', detailUrl: '상세(원문) URL', noticeKind: '공지 종류', combined: '통합 공고',
 			submissionMethod: '제출 방법', submissionChannel: '제출 경로', submissionEvidence: '제출 근거 문장', contact: '문의처',
 			essayRequirement: '자기소개서', essayEvidence: '자기소개서 근거 문장', interviewRequirement: '면접', interviewEvidence: '면접 근거 문장',
+			targetSchool: '대상 학교', eligibilityStatus: '자격 검수 상태', eligibilityLocked: '자격 정보 잠금',
+			postingSchoolName: '공고를 올린 대학', reviewHeld: '검수 대기', holdReasons: '검수 대기 사유',
 			periodLocked: '모집기간 수기 고정', timelineLocked: '선발 일정 수기 보호', verified: '검수 완료', active: '사용자 노출',
 			primarySource: '수집 출처', id: '장학금 ID', createdAt: '등록 시각', updatedAt: '마지막 수정 시각', deletedAt: '내린 시각',
 			conditions: '지원 조건', documents: '제출서류', timeline: '선발 일정', images: '이미지',
@@ -233,6 +244,9 @@
 		mergeStatus: {PENDING: 'b-warning', REJECTED: '', MERGED: 'b-success'},
 		mergeOrigin: {LLM: 'b-info', MANUAL: 'b-brand'},
 		jobStatus: {RUNNING: 'b-info', SUCCEEDED: 'b-success', WARNING: 'b-warning', PARTIAL_FAILURE: 'b-warning', FAILED: 'b-danger'},
+		criterionStatus: {STRUCTURED: 'b-success', UNSUPPORTED: ''},
+		targetSchoolScope: {UNKNOWN: 'b-warning', SPECIFIC: 'b-info', PARTIAL: 'b-info', NATIONWIDE: 'b-info'},
+		eligibilityStatus: {UNVERIFIED: 'b-warning', REVIEW_REQUIRED: 'b-warning', EXTRACTED: 'b-success', NO_RESTRICTIONS: 'b-success'},
 		scheduleStatus: {CLOSED: '', CURRENT: 'b-success', UPCOMING: 'b-info', TBD: 'b-warning'}
 	};
 	/** 코드 배지. 한글 라벨을 보여 주고 원래 코드는 마우스를 올리면 보인다. */

@@ -5,7 +5,10 @@ import com.wishconnect.domain.scholarship.dto.NoticeParsingResponse;
 import com.wishconnect.domain.common.service.ImageStorageService;
 import com.wishconnect.domain.scholarship.dto.ParsedNotice;
 import com.wishconnect.domain.scholarship.dto.TemporalParseResult;
-import com.wishconnect.domain.scholarship.entity.ConditionOperator;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
+import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
+import com.wishconnect.domain.scholarship.entity.ConditionType;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wishconnect.domain.application.config.LlmProperties;
 import com.wishconnect.domain.scholarship.entity.NoticeParseLog;
@@ -26,7 +29,9 @@ import com.wishconnect.domain.scholarship.repository.RawScholarshipRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipDocumentRepository;
 import com.wishconnect.domain.scholarship.repository.ScholarshipRepository;
+import com.wishconnect.domain.scholarship.util.ConditionCriterionParser;
 import com.wishconnect.domain.scholarship.util.KosafNoticeText;
+import com.wishconnect.domain.scholarship.util.PostingSchools;
 import com.wishconnect.domain.scholarship.util.NoticeTimelineParser;
 import com.wishconnect.domain.scholarship.util.NoticeHtmlExtractor;
 import com.wishconnect.domain.scholarship.util.ScholarshipDedupKey;
@@ -37,6 +42,8 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
@@ -82,6 +89,16 @@ public class UnivNoticeLlmParsingService {
 			"(자기\\s*소개서|자소서|학업\\s*계획서|수학\\s*계획서|전인적\\s*성장\\s*계획서|에세이|essay)",
 			Pattern.CASE_INSENSITIVE);
 	private static final int MAX_DOCUMENTS = 12;
+
+	private static final Set<ConditionType> REF_TYPES = EnumSet.of(ConditionType.REGION_RESIDENCY,
+			ConditionType.MAJOR_FIELD, ConditionType.SPECIFIC_QUALIFICATION, ConditionType.RESTRICTION,
+			ConditionType.FINANCIAL_AID_TYPE);
+	/** 자격이 첨부에만 있다는 안내. 모델은 첨부 내용을 보지 못한다. */
+	private static final Pattern ELIGIBILITY_IN_ATTACHMENT = Pattern.compile(
+			"(?:자격|대상)[^\\n.]{0,20}(?:첨부|붙임|별첨)|(?:첨부|붙임|별첨)[^\\n.]{0,15}(?:자격|대상)");
+	private static final Pattern SEE_HOMEPAGE = Pattern.compile("홈페이지[^,]{0,10}(?:참고|참조|확인)|기관 ?확인 ?필요");
+	private static final Pattern NO_RESTRICTIONS = Pattern.compile(
+			"(?:자격|대상|조건)[^.\\n]{0,8}(?:제한 ?(?:이|은)? ?없|무관)|누구나");
 
 	/** 본문을 못 뽑아 LLM 을 부르지 않은 경우의 이력용 자리표시. */
 	private static final UnivNoticeLlmParser.ExtractedBody EMPTY_BODY =
@@ -206,10 +223,10 @@ public class UnivNoticeLlmParsingService {
 
 				if (!dryRun) {
 					// 기존 값은 필드를 유형에 그대로 꽂아 만든 것이라 같은 조건이 두 번 들어가고
-					// "기타" 같은 값이 조건 행이 돼 있었다. 지우고 다시 채운다.
-					scholarshipConditionRepository.deleteByScholarship(scholarship);
+					// "기타" 같은 값이 조건 행이 돼 있었다. 지우고 다시 채운다(조건은 storeEligibility).
 					scholarshipDocumentRepository.deleteByScholarship(scholarship);
-					storeConditions(scholarship, parser.resolveConditions(notice, body));
+					boolean seeElsewhere = SEE_HOMEPAGE.matcher(String.valueOf(raw.getRawJson())).find();
+					storeEligibility(scholarship, notice, body, title, seeElsewhere);
 					storeDocuments(scholarship, notice.safeDocuments());
                     timelineService.mergeFromParsed(scholarship, notice, body, SelectionScheduleAssembler.today());
 					// 공고종류는 채우지 않는다 — 공공데이터는 전부 모집 공고다.
@@ -445,7 +462,9 @@ public class UnivNoticeLlmParsingService {
 		Scholarship scholarship = upsert(raw, notice, title, bodyText, period.orElse(null), htmlTitle);
 		raw.markParsed(scholarship);
 		saveLog(raw, extracted, ParseStatus.PARSED, notice, null, note);
-		storeConditions(scholarship, parser.resolveConditions(notice, bodyText));
+		scholarship.assignPostingSchool(schoolResolver.byName(PostingSchools.nameOf(raw.getSource())));
+		storeEligibility(scholarship, notice, bodyText, htmlTitle,
+				extracted.truncated() || body.isEmpty() || parser.isBodyFromImageAlt(raw.getRawHtml()));
 		storeDocuments(scholarship, notice.safeDocuments());
         timelineService.mergeFromParsed(scholarship, notice, bodyText, referenceDate);
 		storePoster(raw, scholarship, title);
@@ -517,8 +536,7 @@ public class UnivNoticeLlmParsingService {
 					essay.level(), essay.evidence(), interview.level(), interview.evidence(),
 					kind, combined, submission.method(), submission.channel(), submission.evidence(), notice.contact());
 			assignSchool(existing, provider);
-			// 재파싱은 조건·서류를 다시 만든다. 옛 값이 남으면 새 파싱 결과와 섞인다.
-			scholarshipConditionRepository.deleteByScholarship(existing);
+			// 재파싱은 조건·서류를 다시 만든다. 옛 값이 남으면 새 파싱 결과와 섞인다. 조건은 storeEligibility 가 지운다.
 			scholarshipDocumentRepository.deleteByScholarship(existing);
 			return existing;
 		}
@@ -578,20 +596,61 @@ public class UnivNoticeLlmParsingService {
 	 * <p>정규식 추출기는 미리 정한 패턴에 걸리는 문장만 잡아서, 대학 공지의 서술형 자격 요건
 	 * (예: "가계 곤란으로 학업 유지가 어려운 자")을 통째로 놓쳤다. 문맥 판별은 LLM 이 낫다.
 	 *
-	 * <p>수치 구조화(valueInt)는 여기서 하지 않는다. {@code autoExtracted=false} 로 두면
-	 * ConditionExtractionService 가 대상으로 집어가 기존 파이프라인이 그대로 이어진다.
+	 * <p>수치와 단위는 {@link ConditionCriterionParser} 가 인용문에서 읽는다.
 	 */
-	private void storeConditions(Scholarship scholarship,
-			List<UnivNoticeLlmParser.ResolvedCondition> resolved) {
-		if (resolved.isEmpty()) {
-			return;
-		}
+	private List<ScholarshipCondition> storeConditions(Scholarship scholarship,
+			List<UnivNoticeLlmParser.ResolvedCondition> resolved, String bodyText) {
 		List<ScholarshipCondition> conditions = resolved.stream()
-				.map(condition -> toEntity(scholarship, condition))
+				.flatMap(condition -> toEntities(scholarship, condition, bodyText).stream())
 				.toList();
-		scholarshipConditionRepository.saveAll(conditions);
+		if (!conditions.isEmpty()) {
+			scholarshipConditionRepository.saveAll(conditions);
+		}
+		return conditions;
 	}
 
+	/**
+	 * 대상 학교와 조건을 다시 만들고 자격 데이터 상태를 정한다. 관리자가 잠근 공고는 아무것도 바꾸지 않는다.
+	 *
+	 * @param incompleteSource 모델이 원문 전체를 보지 못했는지(본문 잘림, 이미지 대체 문구, 홈페이지 참고)
+	 */
+	private void storeEligibility(Scholarship scholarship, ParsedNotice notice, String bodyText, String title,
+			boolean incompleteSource) {
+		if (scholarship.isEligibilityLocked()) {
+			log.info("[UnivLlmParsing] 자격 정보 잠금 — 조건·대상 학교 갱신 건너뜀 scholarshipId={}", scholarship.getId());
+			return;
+		}
+		scholarshipConditionRepository.deleteByScholarship(scholarship);
+		TargetSchoolExtractor.Result target = TargetSchoolExtractor.extract(
+				notice, bodyText, title, scholarship.getPostingSchool(), schoolResolver);
+		scholarship.changeTargetSchools(target.scope(), target.schools(), target.evidence());
+		List<ScholarshipCondition> conditions =
+				storeConditions(scholarship, parser.resolveConditions(notice, bodyText), bodyText);
+
+		boolean needsReview = incompleteSource
+				|| Boolean.TRUE.equals(notice.combined())
+				|| target.scope() == TargetSchoolScope.UNKNOWN
+				|| parser.hasDroppedConditions(notice, bodyText)
+				|| TargetSchoolExtractor.hasUnstoredLimit(target, conditions.stream()
+						.map(ScholarshipCondition::getConditionType).collect(java.util.stream.Collectors.toSet()))
+				|| ELIGIBILITY_IN_ATTACHMENT.matcher(bodyText).find();
+		boolean limited = target.scope() != TargetSchoolScope.NATIONWIDE
+				|| conditions.stream().anyMatch(condition -> condition.getNecessity() == ConditionNecessity.REQUIRED);
+		String openEvidence = notice.noRestrictionsEvidence();
+		if (needsReview) {
+			scholarship.changeEligibilityDataStatus(DataStatus.REVIEW_REQUIRED, null);
+		} else if (limited) {
+			scholarship.changeEligibilityDataStatus(DataStatus.EXTRACTED, null);
+		} else if (openEvidence != null && NO_RESTRICTIONS.matcher(openEvidence).find()
+				&& UnivNoticeLlmParser.isEvidenceGrounded(openEvidence, bodyText)
+				&& !ConditionCriterionParser.isCutFromAlternative(openEvidence, bodyText)) {
+			scholarship.changeEligibilityDataStatus(DataStatus.NO_RESTRICTIONS,
+					openEvidence.replaceAll("\\s+", " ").trim());
+		} else {
+			// 조건을 못 찾은 것과 제한이 없는 것은 다르다.
+			scholarship.changeEligibilityDataStatus(DataStatus.REVIEW_REQUIRED, null);
+		}
+	}
 
 	/**
 	 * 1단계 결과를 조건 행으로 만든다.
@@ -602,20 +661,24 @@ public class UnivNoticeLlmParsingService {
 	 * evidence 만 보는 2단계가 다시 집어가면 오히려 없는 숫자를 만들어낼 위험이 있다.
 	 * 그래서 대학공지는 여기서 끝내고 2단계는 공공데이터 전용으로 남긴다.
 	 */
-	private ScholarshipCondition toEntity(Scholarship scholarship,
-			UnivNoticeLlmParser.ResolvedCondition condition) {
-		ScholarshipCondition entity = ScholarshipCondition.builder()
-				.scholarship(scholarship)
-				.conditionType(condition.type())
-				.necessity(condition.necessity())
-				.operator(condition.operator())
-				.valueInt(condition.valueInt())
-				.valueIntMax(condition.valueIntMax())
-				.valueString(condition.snippet())
-				.autoExtracted(true)
-				.build();
-		entity.applyRefs(conditionRefResolver.resolve(condition.type(), condition.refLabels()));
-		return entity;
+	private List<ScholarshipCondition> toEntities(Scholarship scholarship,
+			UnivNoticeLlmParser.ResolvedCondition condition, String bodyText) {
+		// 수치는 모델 답이 아니라 인용문에서 읽는다. 단위를 모르는 숫자를 저장하지 않기 위해서다.
+		List<ScholarshipCondition> entities = StructuredConditionFactory.create(scholarship, condition.type(),
+				condition.snippet(), condition.necessity(), true, false);
+		boolean cut = condition.snippet().length() >= UnivNoticeLlmParser.MAX_SNIPPET_CHARS
+				|| ConditionCriterionParser.isCutFromAlternative(condition.snippet(), bodyText);
+		for (ScholarshipCondition entity : entities) {
+			if (REF_TYPES.contains(condition.type())) {
+				StructuredConditionFactory.applyReferences(entity, condition.refLabels(),
+						conditionRefResolver.resolve(condition.type(), condition.refLabels()),
+						conditionRefResolver.resolvesAll(condition.type(), condition.refLabels()));
+			}
+			if (cut) {
+				StructuredConditionFactory.markUnsupported(entity);
+			}
+		}
+		return entities;
 	}
 
 	/** 제출서류는 LLM 이 뽑은 목록을 쓴다. 서류명은 문맥 이해가 필요해 정규식보다 LLM 이 낫다. */

@@ -65,6 +65,24 @@ class TemporalCandidateParserTest {
     }
 
     @Test
+    void readsBareTwoDigitYear() throws Exception {
+        String quote = "신청 기한 : 26. 12. 21. (월) ~ 27. 1. 8. (금)";
+        var result = candidate.resolve(input("소망장학생 모집", quote), notice(Map.of(
+                "applicationStart", "2026-12-21", "applicationEnd", "2027-01-08", "periodEvidence", quote)));
+        assertThat(result.period().start().date()).isEqualTo(LocalDate.of(2026, 12, 21));
+        assertThat(result.period().end().date()).isEqualTo(LocalDate.of(2027, 1, 8));
+    }
+
+    @Test
+    void doesNotReadMonthDayHourAsShortYear() {
+        var points = TemporalCandidateParser.dates("접수기한 11. 26. 16시까지", REFERENCE, new java.util.ArrayList<>());
+        assertThat(points).singleElement().satisfies(point -> {
+            assertThat(point.date().getMonthValue()).isEqualTo(11);
+            assertThat(point.date().getDayOfMonth()).isEqualTo(26);
+        });
+    }
+
+    @Test
     void rejectsExplicitWrongYear() throws Exception {
         String quote = "신청기간: 2026.11.01 ~ 2026.11.26.";
         var result = candidate.resolve(input("모집", quote), notice(Map.of(

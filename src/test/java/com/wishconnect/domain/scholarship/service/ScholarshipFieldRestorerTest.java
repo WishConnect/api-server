@@ -16,6 +16,7 @@ import com.wishconnect.domain.scholarship.dto.AdminScholarshipEditSnapshot;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
 import com.wishconnect.domain.scholarship.entity.ScholarshipType;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.domain.scholarship.repository.ScholarshipRepository;
 import com.wishconnect.domain.scholarship.service.ScholarshipChangeFields.Kind;
 import java.time.LocalDate;
@@ -121,6 +122,24 @@ class ScholarshipFieldRestorerTest {
 	}
 
 	@Test
+	@DisplayName("대상 학교 키가 없는 옛 스냅샷으로는 지금 대상 학교·상태·잠금을 바꾸지 않고, 새 스냅샷은 고른 것만 넘긴다")
+	void restoresEligibilityOnlyWhenRecorded() {
+		Set<String> chosen = Set.of("targetSchool", "eligibilityStatus", "eligibilityLocked");
+		ObjectNode old = (ObjectNode) oldSnapshot();
+		((ObjectNode) old.get("scholarship")).remove(chosen);
+		restorer.restore(Kind.AGGREGATE, ID, old, chosen);
+		verify(aggregateStore, never()).restoreEligibilityFromSnapshot(any(), any(), any(), any());
+
+		ObjectNode recorded = (ObjectNode) oldSnapshot();
+		((ObjectNode) recorded.get("scholarship")).set("targetSchool", objectMapper.valueToTree(
+				new AdminScholarshipDetailResponse.TargetSchoolData(TargetSchoolScope.NATIONWIDE, List.of(), "전국")));
+		restorer.restore(Kind.AGGREGATE, ID, recorded, Set.of("targetSchool", "eligibilityLocked"));
+		verify(aggregateStore).restoreEligibilityFromSnapshot(ID,
+				new AdminScholarshipDetailResponse.TargetSchoolData(TargetSchoolScope.NATIONWIDE, List.of(), "전국"),
+				null, false);
+	}
+
+	@Test
 	@DisplayName("현재 스냅샷에 일정과 고정 여부가 들어간다")
 	void currentSnapshotHasTimeline() {
 		JsonNode current = restorer.currentSnapshot(Kind.AGGREGATE, ID);
@@ -148,7 +167,7 @@ class ScholarshipFieldRestorerTest {
 				ID, title, "기관", null, null, "EXTERNAL", "OPEN",
 				LocalDateTime.of(2026, 9, 1, 0, 0), LocalDateTime.of(2026, 9, 30, 23, 59), null, null,
 				true, true, "MANUAL", null, null, null, false, null, null, null, null, null, null, null, null,
-                LocalDateTime.of(2026, 8, 1, 0, 0), LocalDateTime.of(2026, 9, 1, 0, 0), null, periodLocked, false, false, List.of());
-		return new AdminScholarshipDetailResponse(data, List.of(), List.of(), List.of(), timeline, List.of(), null);
+                LocalDateTime.of(2026, 8, 1, 0, 0), LocalDateTime.of(2026, 9, 1, 0, 0), null, periodLocked, false, false, List.of(), null, null, false, null);
+		return new AdminScholarshipDetailResponse(data, List.of(), List.of(), List.of(), timeline, List.of(), null, null);
 	}
 }

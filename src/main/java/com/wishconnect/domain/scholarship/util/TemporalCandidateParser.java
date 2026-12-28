@@ -23,12 +23,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class TemporalCandidateParser {
 
-    public static final String VERSION = "temporal-v2.0.0-rc.4";
+    public static final String VERSION = "temporal-v2.0.0-rc.5";
     private static final Pattern DATE = Pattern.compile(
             "(?<!\\d)(?:(20\\d{2})\\s*[.\\-/년]\\s*)?(\\d{1,2})\\s*[.\\-/월]\\s*(\\d{1,2})(?!\\d)");
     private static final Pattern TIME = Pattern.compile(
             "^\\s*[.일]?\\s*(?:\\([^)]{0,8}\\)\\s*)?[,，]?\\s*(?:(오전|오후)\\s*)?"
                     + "(\\d{1,2})\\s*(?::\\s*(\\d{2})|시(?:\\s*(\\d{1,2})\\s*분)?)");
+
+    /** "26. 12. 21." 처럼 따옴표 없이 줄여 쓴 연도. 기준일과 한 해 넘게 차이 나면 연도로 보지 않는다. */
+    private static final Pattern BARE_SHORT_YEAR = Pattern.compile(
+            "(?<![\\d.])(?<!\\d[./-]\\s{0,3})(\\d{2})(\\s*\\.\\s*\\d{1,2}\\s*\\.\\s*\\d{1,2})(?!\\d|\\s*[:시])");
 
     private static final Pattern SHORT_KOREAN_RANGE = Pattern.compile(
             "(\\d{1,2})\\s*월\\s*\\d{1,2}\\s*일(?:\\s*\\([^)]{0,8}\\))?\\s*[~∼〜–-]\\s*(\\d{1,2})\\s*일");
@@ -215,6 +219,9 @@ public class TemporalCandidateParser {
         List<Point> result = new ArrayList<>();
         if (evidence == null || reference == null) return result;
         String normalized = normalizeDates(evidence).replaceAll("['’‘`](\\d{2})\\s*[.년]", "20$1.");
+        normalized = BARE_SHORT_YEAR.matcher(normalized).replaceAll(match ->
+                Math.abs(2000 + Integer.parseInt(match.group(1)) - reference.getYear()) <= 1
+                        ? "20" + match.group() : match.group());
         var matcher = DATE.matcher(normalized);
         Integer inheritedYear = null;
         int previousMonth = 0;

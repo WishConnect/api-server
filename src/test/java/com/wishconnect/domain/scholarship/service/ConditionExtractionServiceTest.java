@@ -52,7 +52,7 @@ class ConditionExtractionServiceTest {
 
 	private void stubTargets(ScholarshipCondition... conditions) {
 		given(scholarshipConditionRepository
-				.findTop50ByAutoExtractedFalseAndValueIntIsNullAndConditionTypeIn(anyList()))
+				.findExtractionTargets(anyList(), org.mockito.ArgumentMatchers.any()))
 				.willReturn(List.of(conditions));
 	}
 
@@ -166,7 +166,7 @@ class ConditionExtractionServiceTest {
 	@DisplayName("추출 대상이 없으면 아무것도 하지 않는다")
 	void skipsWhenNoTargets() {
 		given(scholarshipConditionRepository
-				.findTop50ByAutoExtractedFalseAndValueIntIsNullAndConditionTypeIn(anyList()))
+				.findExtractionTargets(anyList(), org.mockito.ArgumentMatchers.any()))
 				.willReturn(List.of());
 
 		ConditionExtractionResponse response = conditionExtractionService.extract();

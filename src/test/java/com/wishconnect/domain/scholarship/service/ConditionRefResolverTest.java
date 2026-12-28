@@ -158,4 +158,15 @@ class ConditionRefResolverTest {
 		ReflectionTestUtils.setField(interest, "id", id);
 		return interest;
 	}
+
+	@Test
+	@DisplayName("같은 이름의 가정형태가 여러 분류에 있으면 모두 담는다")
+	void keepsEveryFamilyTypeWithSameName() {
+		given(familyTypeRepository.findAllByNameIn(List.of("장애인"))).willReturn(List.of(
+				familyType(1L, "장애인", FamilyCategory.values()[0]),
+				familyType(2L, "장애인", FamilyCategory.values()[1])));
+
+		assertThat(resolver.resolve(ConditionType.SPECIFIC_QUALIFICATION, List.of("장애인")))
+				.containsExactly(ConditionRef.ofId(1L), ConditionRef.ofId(2L));
+	}
 }

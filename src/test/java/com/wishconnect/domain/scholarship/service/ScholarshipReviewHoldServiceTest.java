@@ -5,6 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 
+import com.wishconnect.global.exception.ErrorCode;
+import com.wishconnect.domain.scholarship.util.ScholarshipAnomalies;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import com.wishconnect.domain.scholarship.entity.MergeCandidateStatus;
 import com.wishconnect.domain.scholarship.entity.RecruitmentStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
@@ -125,6 +129,50 @@ class ScholarshipReviewHoldServiceTest {
 		assertThatThrownBy(() -> service.publish(deleted.getId())).isInstanceOf(CustomException.class);
 	}
 
+	@Test
+	@DisplayName("배치 해제: 대상 학교 미확인·자격 검토 필요·미검증인 새 공고는 자동 공개하지 않는다")
+	void keepsHeldWhenEligibilityMissing() {
+		Scholarship unknownSchool = scanned(collected("대상 학교 미확인"));
+		unknownSchool.changeTargetSchools(TargetSchoolScope.UNKNOWN, List.of(), null);
+		Scholarship reviewRequired = scanned(collected("자격 검토 필요"));
+		reviewRequired.changeEligibilityDataStatus(DataStatus.REVIEW_REQUIRED, null);
+		Scholarship unverified = scanned(collected("미검증"));
+		unverified.changeEligibilityDataStatus(DataStatus.UNVERIFIED, null);
+		given(scholarshipRepository.findReviewHeld()).willReturn(List.of(unknownSchool, reviewRequired, unverified));
+
+		assertThat(service.releaseCleared().waitingAnomaly()).isEqualTo(3);
+		assertThat(service.holdReasons(unknownSchool)).containsExactly(ScholarshipAnomalies.TARGET_SCHOOL_UNKNOWN);
+		assertThat(service.holdReasons(reviewRequired))
+				.containsExactly(ScholarshipAnomalies.ELIGIBILITY_REVIEW_REQUIRED);
+		assertThat(service.holdReasons(unverified)).containsExactly(ScholarshipAnomalies.ELIGIBILITY_REVIEW_REQUIRED);
+	}
+
+	@Test
+	@DisplayName("이미 공개된 공고는 대상 학교를 몰라도 이상으로 올리거나 숨기지 않는다")
+	void publicNoticeIsNotAffected() {
+		Scholarship visible = collected("공개 공고");
+		visible.resetEligibility(DataStatus.UNVERIFIED);
+		visible.releaseReviewHold();
+		given(scholarshipRepository.findById(visible.getId())).willReturn(Optional.of(visible));
+
+		assertThat(ScholarshipAnomalies.of(visible, true)).isEmpty();
+		assertThat(ScholarshipAnomalies.eligibilityIssues(visible)).hasSize(2);
+		assertThat(service.publish(visible.getId()).wasHeld()).isFalse();
+		assertThat(visible.isVisibleToUsers()).isTrue();
+	}
+
+	@Test
+	@DisplayName("관리자 공개: 대상 학교 미확인이면 막고 대기 상태를 유지한다")
+	void publishRejectsUnknownTargetSchool() {
+		Scholarship held = collected("대상 학교 미확인");
+		held.changeTargetSchools(TargetSchoolScope.UNKNOWN, List.of(), null);
+		given(scholarshipRepository.findById(held.getId())).willReturn(Optional.of(held));
+
+		assertThatThrownBy(() -> service.publish(held.getId())).isInstanceOf(CustomException.class)
+				.extracting("errorCode").isEqualTo(ErrorCode.TARGET_SCHOOL_REQUIRED_TO_PUBLISH);
+		assertThat(held.isReviewHeld()).isTrue();
+	}
+
 	private Scholarship collected(String title) {
 		Scholarship scholarship = Scholarship.builder()
 				.title(title)
@@ -137,6 +185,8 @@ class ScholarshipReviewHoldServiceTest {
 				.dedupKey("key-" + nextId)
 				.build();
 		setField(scholarship, "id", nextId++);
+		scholarship.changeTargetSchools(TargetSchoolScope.NATIONWIDE, List.of(), "전국 대학 재학생");
+		scholarship.changeEligibilityDataStatus(DataStatus.EXTRACTED, null);
 		return scholarship;
 	}
 

@@ -1,5 +1,25 @@
 package com.wishconnect.domain.scholarship.service;
 
+import com.wishconnect.domain.common.entity.School;
+import com.wishconnect.domain.common.repository.SchoolRepository;
+import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.ConditionData;
+import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.EligibilityStatusData;
+import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.TargetSchoolData;
+import com.wishconnect.domain.scholarship.dto.ConditionCriterionData;
+import com.wishconnect.domain.scholarship.dto.ConditionFieldErrorResponse;
+import com.wishconnect.domain.scholarship.dto.EligibilityReviewBlockedResponse;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.AcademicPeriod;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Metric;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.ResidenceBasis;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.ResidenceSubject;
+import com.wishconnect.domain.scholarship.eligibility.StoredEligibilityCriteriaAssembler;
+import com.wishconnect.domain.scholarship.entity.CriterionStatus;
+import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
+import com.wishconnect.global.exception.CustomDetailException;
+import java.math.BigDecimal;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.times;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -58,6 +78,7 @@ class ScholarshipManualAggregateStoreTest {
 	@Mock private ScholarshipDocumentRepository scholarshipDocumentRepository;
 	@Mock private ScholarshipTimelineRepository scholarshipTimelineRepository;
 	@Mock private ConditionRefResolver conditionRefResolver;
+	@Mock private SchoolRepository schoolRepository;
 
 	private ScholarshipManualAggregateStore store;
 
@@ -66,6 +87,7 @@ class ScholarshipManualAggregateStoreTest {
 		store = new ScholarshipManualAggregateStore(
 				scholarshipRepository, rawScholarshipRepository, scholarshipConditionRepository,
 				scholarshipDocumentRepository, scholarshipTimelineRepository, conditionRefResolver,
+				new ScholarshipEligibilityEditor(schoolRepository, new StoredEligibilityCriteriaAssembler()),
 				new ObjectMapper().findAndRegisterModules());
 	}
 
@@ -352,6 +374,267 @@ class ScholarshipManualAggregateStoreTest {
 		store.createFromRaw(78L, withTimeline(null, true));
 
 		assertThat(captor.getAllValues()).hasSize(2).noneMatch(Scholarship::isPeriodLocked);
+	}
+
+	@Test
+	@DisplayName("제목만 고친 저장은 대상 학교·단위·학기·만점·거주 정보·확정 상태를 유지하고 잠그지 않는다")
+	void keepsEligibilityWhenOnlyTitleChanges() {
+		Scholarship existing = reviewed(401L);
+		// 콘솔은 저장된 값을 그대로 다시 보내고, 옛 화면은 새 항목을 아예 보내지 않는다.
+		for (boolean oldClient : new boolean[] {false, true}) {
+			clearInvocations(scholarshipConditionRepository);
+			store.update(401L, edit(List.of(gpa(300, oldClient ? null : GPA_BASIS),
+					region("서울 거주 1년 이상", oldClient ? null : RESIDENCE)), null));
+
+			ArgumentCaptor<ScholarshipCondition> saved = ArgumentCaptor.forClass(ScholarshipCondition.class);
+			verify(scholarshipConditionRepository, times(2)).save(saved.capture());
+			assertThat(saved.getAllValues()).extracting(ConditionCriterionData::of)
+					.containsExactly(GPA_BASIS, RESIDENCE);
+			assertThat(existing.getTargetSchools()).extracting(School::getName).containsExactly("건국대학교");
+			assertThat(existing.getTargetSchoolEvidence()).isEqualTo("건국대학교 재학생");
+			assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
+			assertThat(existing.isEligibilityLocked()).isFalse();
+		}
+	}
+
+	@Test
+	@DisplayName("조건을 고치면 잠그고, 검수 완료를 고르지 않으면 확인 필요로 내린다")
+	void changedConditionLocksAndNeedsReview() {
+		Scholarship existing = reviewed(402L);
+
+		store.update(402L, edit(List.of(gpa(350, GPA_BASIS), region("서울 거주 1년 이상", RESIDENCE)), null));
+
+		assertThat(existing.isEligibilityLocked()).isTrue();
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.REVIEW_REQUIRED);
+	}
+
+	@Test
+	@DisplayName("옛 화면이 수치를 바꾸면 단위를 추정하지 않고 미검증으로 둔다")
+	void oldClientChangingNumberLosesUnit() {
+		Scholarship existing = reviewed(403L);
+
+		store.update(403L, edit(List.of(gpa(350, null)), null));
+
+		ArgumentCaptor<ScholarshipCondition> saved = ArgumentCaptor.forClass(ScholarshipCondition.class);
+		verify(scholarshipConditionRepository).save(saved.capture());
+		assertThat(saved.getValue().getCriterionStatus()).isNull();
+		assertThat(saved.getValue().getMetric()).isNull();
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.UNVERIFIED);
+	}
+
+	@Test
+	@DisplayName("대상 학교를 지정하고 검수를 완료하면 확정하고 잠근다")
+	void completesReview() {
+		Scholarship existing = existing(404L);
+		School second = school(2L, "세종대학교");
+		given(schoolRepository.findAllById(any())).willReturn(List.of(KONKUK, second));
+
+		store.update(404L, edit(List.of(gpa(300, GPA_BASIS)), eligibility(TargetSchoolScope.SPECIFIC,
+				List.of(1L, 2L), "건국대·세종대 재학생", null, null, true)));
+
+		assertThat(existing.getTargetSchools()).containsExactlyInAnyOrder(KONKUK, second);
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
+		assertThat(existing.isEligibilityLocked()).isTrue();
+	}
+
+	@Test
+	@DisplayName("전국 대상이고 필수 조건이 없으면 제한 없음 근거가 있어야 완료된다")
+	void completesNoRestrictionsOnlyWithEvidence() {
+		Scholarship existing = existing(405L);
+		assertBlocked(405L, List.of(), eligibility(TargetSchoolScope.NATIONWIDE, null, "전국 대학 재학생",
+				null, null, true), "근거 문장");
+
+		store.update(405L, edit(List.of(), eligibility(TargetSchoolScope.NATIONWIDE, null, "전국 대학 재학생",
+				"성적·소득 제한 없음", null, true)));
+
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.NO_RESTRICTIONS);
+		assertThat(existing.getNoRestrictionsEvidence()).isEqualTo("성적·소득 제한 없음");
+	}
+
+	@Test
+	@DisplayName("학교 미확인, 일부 대학 근거 없음, 단위 미확인 조건이 있으면 검수를 완료할 수 없다")
+	void blocksIncompleteReview() {
+		existing(406L);
+		assertBlocked(406L, List.of(gpa(300, GPA_BASIS)),
+				eligibility(null, null, null, null, null, true), "대상 학교를 지정");
+		assertBlocked(406L, List.of(gpa(300, GPA_BASIS)),
+				eligibility(TargetSchoolScope.PARTIAL, null, " ", null, null, true), "근거 문장이 필요");
+		assertBlocked(406L, List.of(gpa(300, null)),
+				eligibility(TargetSchoolScope.PARTIAL, null, "서울 소재 대학", null, null, true), "단위 미확인");
+	}
+
+	@Test
+	@DisplayName("자동 수집 값으로 되돌리면 잠금을 풀고 미검증으로 두어 다음 수집이 덮게 한다")
+	void unlockReturnsToCollectedValues() {
+		Scholarship existing = reviewed(407L);
+		existing.changeEligibilityLocked(true);
+
+		store.update(407L, edit(List.of(gpa(300, null), region("서울 거주 1년 이상", null)),
+				eligibility(null, null, null, null, false, null)));
+
+		assertThat(existing.isEligibilityLocked()).isFalse();
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.UNVERIFIED);
+		assertThat(existing.getTargetSchools()).containsExactly(KONKUK);
+	}
+
+	@Test
+	@DisplayName("자동 판정 불가 표시와 원문은 저장해도 그대로다")
+	void keepsUnsupportedCondition() {
+		existing(408L);
+		ConditionCriterionData unsupported = new ConditionCriterionData(
+				CriterionStatus.UNSUPPORTED, null, null, null, null, null, null, null);
+		store.update(408L, edit(List.of(new ScholarshipManualFullRequest.Condition(
+				ConditionType.RECOMMENDATION_REQUIRED, null, null, null, null, "학교장 추천서", List.of(), List.of(),
+				List.of(), unsupported)), null));
+
+		ArgumentCaptor<ScholarshipCondition> saved = ArgumentCaptor.forClass(ScholarshipCondition.class);
+		verify(scholarshipConditionRepository).save(saved.capture());
+		assertThat(saved.getValue().getCriterionStatus()).isEqualTo(CriterionStatus.UNSUPPORTED);
+		assertThat(saved.getValue().getConditionType()).isEqualTo(ConditionType.RECOMMENDATION_REQUIRED);
+	}
+
+	@Test
+	@DisplayName("단위가 유형과 다르거나 만점보다 큰 평점, 지역 없는 거주 조건은 저장하지 않는다")
+	void rejectsInvalidCriterion() {
+		existing(409L);
+		ConditionCriterionData income = new ConditionCriterionData(CriterionStatus.STRUCTURED,
+				Metric.INCOME_BRACKET, null, null, null, null, null, null);
+		assertInvalidCondition(gpa(300, income), "metric");
+		assertInvalidCondition(gpa(480, GPA_BASIS), "gpaScale");
+		assertInvalidCondition(new ScholarshipManualFullRequest.Condition(ConditionType.REGION_RESIDENCY,
+				ConditionOperator.IN, null, null, null, "거주자", List.of(), List.of(), List.of(), RESIDENCE), "status");
+	}
+
+	@Test
+	@DisplayName("수기 등록은 대상 학교를 모르면 검수 대기, 지정하면 바로 공개로 시작한다")
+	void manualCreateIsHeldWithoutTargetSchool() {
+		ArgumentCaptor<Scholarship> captor = ArgumentCaptor.forClass(Scholarship.class);
+		given(scholarshipRepository.save(captor.capture())).willAnswer(invocation -> invocation.getArgument(0));
+		given(rawScholarshipRepository.save(any())).willAnswer(invocation -> invocation.getArgument(0));
+		given(schoolRepository.findAllById(any())).willReturn(List.of(KONKUK));
+
+		store.create(edit(List.of(), null));
+		store.create(edit(List.of(), eligibility(TargetSchoolScope.SPECIFIC, List.of(1L), "건국대", null, null, null)));
+
+		assertThat(captor.getAllValues()).extracting(Scholarship::isReviewHeld).containsExactly(true, false);
+	}
+
+	@Test
+	@DisplayName("감사 기록 복구: 새 기록은 학교·단위·상태·잠금을 모두 되살린다")
+	void restoresRecordedEligibility() {
+		Scholarship existing = reviewed(410L);
+		TargetSchoolData school = TargetSchoolData.of(existing);
+		List<ConditionData> recorded = List.of(recordedGpa(GPA_BASIS));
+		existing.resetEligibility(DataStatus.UNVERIFIED);
+		given(schoolRepository.findAllById(any())).willReturn(List.of(KONKUK));
+
+		store.replaceConditionsFromSnapshot(410L, recorded);
+		ArgumentCaptor<ScholarshipCondition> saved = ArgumentCaptor.forClass(ScholarshipCondition.class);
+		verify(scholarshipConditionRepository).save(saved.capture());
+		given(scholarshipConditionRepository.findAllByScholarshipId(410L)).willReturn(saved.getAllValues());
+		store.restoreEligibilityFromSnapshot(410L, school,
+				new EligibilityStatusData(DataStatus.EXTRACTED, null), true);
+
+		assertThat(ConditionCriterionData.of(saved.getValue())).isEqualTo(GPA_BASIS);
+		assertThat(existing.getTargetSchools()).containsExactly(KONKUK);
+		assertThat(existing.getTargetSchoolEvidence()).isEqualTo("건국대학교 재학생");
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
+		assertThat(existing.isEligibilityLocked()).isTrue();
+	}
+
+	@Test
+	@DisplayName("감사 기록 복구: 단위가 없던 옛 기록은 내용이 같은 조건만 단위를 이어받고 학교는 유지한다")
+	void restoresOldRecordWithoutLosingCurrentUnits() {
+		Scholarship existing = reviewed(411L);
+		ConditionData other = new ConditionData(1L, "ACADEMIC_CRITERIA", "GTE", "REQUIRED", 80, null,
+				"백분위 80 이상", true, List.of(), null);
+
+		store.replaceConditionsFromSnapshot(411L, List.of(recordedGpa(null), other));
+
+		ArgumentCaptor<ScholarshipCondition> saved = ArgumentCaptor.forClass(ScholarshipCondition.class);
+		verify(scholarshipConditionRepository, times(2)).save(saved.capture());
+		assertThat(saved.getAllValues()).extracting(ConditionCriterionData::of)
+				.containsExactly(GPA_BASIS, ConditionCriterionData.UNKNOWN);
+		assertThat(existing.getTargetSchools()).containsExactly(KONKUK);
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.UNVERIFIED);
+	}
+
+	private static ConditionData recordedGpa(ConditionCriterionData criterion) {
+		return new ConditionData(1L, "ACADEMIC_CRITERIA", "GTE", "REQUIRED", 300, null,
+				"직전 학기 평점 3.0 이상", true, List.of(), criterion);
+	}
+
+	private static final School KONKUK = school(1L, "건국대학교");
+	private static final ConditionCriterionData GPA_BASIS = new ConditionCriterionData(CriterionStatus.STRUCTURED,
+			Metric.GPA, AcademicPeriod.PREVIOUS_SEMESTER, new BigDecimal("4.50"), null, null, null, null);
+	private static final ConditionCriterionData RESIDENCE = new ConditionCriterionData(CriterionStatus.STRUCTURED,
+			null, null, null, ResidenceSubject.GUARDIAN, ResidenceBasis.REGISTERED_ADDRESS, 12, null);
+
+	private static School school(Long id, String name) {
+		School school = School.builder().name(name).build();
+		ReflectionTestUtils.setField(school, "id", id);
+		return school;
+	}
+
+	/** 평점 3.0 이상, 보호자 서울 1년 거주 조건으로 확정된 건국대 공고. */
+	private Scholarship reviewed(Long id) {
+		Scholarship value = existing(id);
+		value.changeTargetSchools(TargetSchoolScope.SPECIFIC, List.of(KONKUK), "건국대학교 재학생");
+		value.changeEligibilityDataStatus(DataStatus.EXTRACTED, null);
+		ScholarshipCondition gpa = ScholarshipCondition.builder().scholarship(value)
+				.conditionType(ConditionType.ACADEMIC_CRITERIA).operator(ConditionOperator.GTE).valueInt(300)
+				.valueString("직전 학기 평점 3.0 이상").build();
+		gpa.applyNumeric(CriterionStatus.STRUCTURED, Metric.GPA, ConditionOperator.GTE, 300, null,
+				AcademicPeriod.PREVIOUS_SEMESTER, new BigDecimal("4.50"));
+		ScholarshipCondition region = ScholarshipCondition.builder().scholarship(value)
+				.conditionType(ConditionType.REGION_RESIDENCY).operator(ConditionOperator.IN)
+				.valueString("서울 거주 1년 이상").build();
+		region.applyRefs(Set.of(ConditionRef.ofId(17L)));
+		region.applyResidence(CriterionStatus.STRUCTURED, ResidenceSubject.GUARDIAN,
+				ResidenceBasis.REGISTERED_ADDRESS, 12, null);
+		given(scholarshipConditionRepository.findAllByScholarshipId(id)).willReturn(List.of(gpa, region));
+		return value;
+	}
+
+	private static ScholarshipManualFullRequest.Condition gpa(int value, ConditionCriterionData criterion) {
+		return new ScholarshipManualFullRequest.Condition(ConditionType.ACADEMIC_CRITERIA, ConditionOperator.GTE,
+				ConditionNecessity.REQUIRED, value, null, "직전 학기 평점 3.0 이상", List.of(), List.of(), List.of(),
+				criterion);
+	}
+
+	private static ScholarshipManualFullRequest.Condition region(String text, ConditionCriterionData criterion) {
+		return new ScholarshipManualFullRequest.Condition(ConditionType.REGION_RESIDENCY, ConditionOperator.IN,
+				ConditionNecessity.REQUIRED, null, null, text, List.of(), List.of(17L), List.of(), criterion);
+	}
+
+	private static ScholarshipManualFullRequest.Eligibility eligibility(TargetSchoolScope scope, List<Long> ids,
+			String evidence, String noRestrictions, Boolean locked, Boolean completed) {
+		return new ScholarshipManualFullRequest.Eligibility(scope, ids, evidence, noRestrictions, locked, completed);
+	}
+
+	private void assertBlocked(Long id, List<ScholarshipManualFullRequest.Condition> conditions,
+			ScholarshipManualFullRequest.Eligibility eligibility, String reason) {
+		assertThatThrownBy(() -> store.update(id, edit(conditions, eligibility)))
+				.isInstanceOfSatisfying(CustomDetailException.class, e -> {
+					assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ELIGIBILITY_REVIEW_BLOCKED);
+					assertThat(((EligibilityReviewBlockedResponse) e.getDetail()).reasons())
+							.anyMatch(text -> text.contains(reason));
+				});
+	}
+
+	private void assertInvalidCondition(ScholarshipManualFullRequest.Condition condition, String field) {
+		assertThatThrownBy(() -> store.update(409L, edit(List.of(condition), null)))
+				.isInstanceOfSatisfying(CustomDetailException.class, e -> assertThat(
+						((ConditionFieldErrorResponse) e.getDetail()).field()).isEqualTo(field));
+	}
+
+	private ScholarshipManualFullRequest edit(List<ScholarshipManualFullRequest.Condition> conditions,
+			ScholarshipManualFullRequest.Eligibility eligibility) {
+		ScholarshipManualFullRequest b = request(null, null);
+		return new ScholarshipManualFullRequest("고친 제목", b.provider(), b.summary(), b.description(),
+				b.scholarshipType(), null, null, b.recruitmentStatus(), null, null, b.homepageUrl(), b.detailUrl(),
+				null, false, null, null, null, null, null, null, null, null, b.source(), conditions, List.of(), null,
+				null, null, eligibility);
 	}
 
 	private Scholarship existing(Long id) {

@@ -10,6 +10,9 @@ import com.wishconnect.domain.scholarship.dto.ConditionExtractionResponse;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.repository.ScholarshipConditionRepository;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Metric;
+import com.wishconnect.domain.scholarship.entity.CriterionStatus;
+import com.wishconnect.domain.scholarship.util.ConditionCriterionParser;
 import com.wishconnect.domain.scholarship.util.ConditionRuleParser;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +21,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +38,8 @@ public class ConditionExtractionService {
 
 	private static final List<ConditionType> EXTRACTABLE_TYPES = List.of(
 			ConditionType.INCOME_CRITERIA, ConditionType.ACADEMIC_CRITERIA, ConditionType.GRADE_LEVEL);
+
+	private static final int BATCH_SIZE = 50;
 
 	private static final String SYSTEM_PROMPT = """
 			너는 한국 장학금 자격조건 텍스트에서 수치 기준을 추출하는 도구다.
@@ -53,7 +59,7 @@ public class ConditionExtractionService {
 	@Transactional
 	public ConditionExtractionResponse extract() {
 		var targets = scholarshipConditionRepository
-				.findTop50ByAutoExtractedFalseAndValueIntIsNullAndConditionTypeIn(EXTRACTABLE_TYPES);
+				.findExtractionTargets(EXTRACTABLE_TYPES, PageRequest.of(0, BATCH_SIZE));
 		if (targets.isEmpty()) {
 			return new ConditionExtractionResponse(0, 0, 0);
 		}
@@ -67,6 +73,8 @@ public class ConditionExtractionService {
 				var extractedValue = parsed.get();
 				condition.applyExtracted(extractedValue.operator(), extractedValue.valueInt(),
 						extractedValue.valueIntMax());
+				StructuredConditionFactory.applyNumeric(condition, ConditionCriterionParser.parseNumeric(
+						condition.getConditionType(), condition.getValueString(), true).get(0));
 				ruleExtracted++;
 			} else {
 				unresolved.add(condition);
@@ -109,6 +117,12 @@ public class ConditionExtractionService {
 					continue;
 				}
 				condition.applyExtracted(toOperator(item.operator()), item.valueInt(), item.valueIntMax());
+				// 규칙이 못 읽은 문장이다. 모델의 수치는 참고로 남기고 자동 판정에는 쓰지 않는다.
+				condition.applyNumeric(CriterionStatus.UNSUPPORTED, switch (condition.getConditionType()) {
+					case INCOME_CRITERIA -> Metric.INCOME_BRACKET;
+					case ACADEMIC_CRITERIA -> Metric.GPA;
+					default -> Metric.SEMESTER;
+				}, condition.getOperator(), item.valueInt(), item.valueIntMax(), null, null);
 				extracted++;
 			}
 			return extracted;

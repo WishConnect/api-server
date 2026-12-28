@@ -62,6 +62,9 @@ class ScholarshipAdminOverviewServiceTest {
 	@Mock
 	private ScholarshipReviewHoldService reviewHoldService;
 
+	@Mock
+	private TargetSchoolSuggester targetSchoolSuggester;
+
 	@InjectMocks
 	private ScholarshipAdminOverviewService service;
 
@@ -315,6 +318,7 @@ class ScholarshipAdminOverviewServiceTest {
 				.applicationEndAt(LocalDateTime.now().plusDays(3))
 				.build();
 		ReflectionTestUtils.setField(target, "id", 88L);
+		target.releaseReviewHold();
 		given(scholarshipRepository.findAll(any(Specification.class), any(Pageable.class)))
 				.willReturn(new PageImpl<>(List.of(target)));
 		given(scholarshipConditionRepository.countByScholarshipId(88L)).willReturn(0L);
@@ -323,6 +327,11 @@ class ScholarshipAdminOverviewServiceTest {
 
 		assertThat(response.anomalyTypes())
 				.containsExactly("MISSING_PROVIDER", "MISSING_LINK", "MISSING_CONDITION");
+
+		// 자격 정보 누락은 검수 대기 공고에만 붙는다.
+		target.holdForReview();
+		assertThat(service.anomalies(Pageable.ofSize(20)).getContent().get(0).anomalyTypes())
+				.contains("TARGET_SCHOOL_UNKNOWN", "ELIGIBILITY_REVIEW_REQUIRED");
 	}
 
 	@Test

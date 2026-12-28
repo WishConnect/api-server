@@ -1,5 +1,9 @@
 package com.wishconnect.domain.scholarship.entity;
 
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.AcademicPeriod;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Metric;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.ResidenceBasis;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.ResidenceSubject;
 import com.wishconnect.global.common.BaseEntity;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -14,6 +18,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import lombok.AccessLevel;
@@ -78,8 +84,9 @@ public class ScholarshipCondition extends BaseEntity {
 	private Long refId;
 
 	/*
-	조건에서 추출한 숫자값입니다.
-	예: 중위소득 150% 이하 -> 150, 지원구간 5구간 이내 -> 5, 평점 2.75 이상 -> 275(평점은 100배 저장)
+	조건에서 추출한 숫자값입니다. 단위는 metric 에 있습니다.
+	예: 지원구간 5구간 이내 -> 5, 평점 2.75 이상 -> 275(평점은 100배), 2학년 이상 -> 3(학년은 학기로 환산)
+	metric 이 null 인 옛 행은 단위를 알 수 없습니다(중위소득 150% -> 150 도 섞여 있습니다).
 	 */
 	@Column(name = "value_int")
 	private Integer valueInt;
@@ -94,6 +101,41 @@ public class ScholarshipCondition extends BaseEntity {
 
 	@Column(name = "is_auto_extracted", nullable = false)
 	private boolean autoExtracted;
+
+	/** 자동 판정에 쓸 수 있는지. {@code null} 이면 단위를 저장하지 않던 때의 행이다. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "criterion_status", length = 20)
+	private CriterionStatus criterionStatus;
+
+	/** {@link #valueInt} 의 단위. 새 형식의 행은 수치가 있으면 반드시 채운다(DB CHECK). */
+	@Enumerated(EnumType.STRING)
+	@Column(length = 20)
+	private Metric metric;
+
+	/** 성적의 기준 학기. 원문에 없으면 null. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "academic_period", length = 20)
+	private AcademicPeriod academicPeriod;
+
+	/** 평점의 만점. 원문에 없으면 null 이고 4.5 로 추정하지 않는다. */
+	@Column(name = "gpa_scale", precision = 4, scale = 2)
+	private BigDecimal gpaScale;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "residence_subject", length = 20)
+	private ResidenceSubject residenceSubject;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "residence_basis", length = 20)
+	private ResidenceBasis residenceBasis;
+
+	/** 연속 거주 개월 수. */
+	@Column(name = "residence_min_months")
+	private Integer residenceMinMonths;
+
+	/** 이 날짜 또는 그 전부터 계속 거주해야 한다. */
+	@Column(name = "residence_since")
+	private LocalDate residenceSince;
 
 	@Builder
 	private ScholarshipCondition(
@@ -134,5 +176,38 @@ public class ScholarshipCondition extends BaseEntity {
 		this.valueInt = valueInt;
 		this.valueIntMax = valueIntMax;
 		this.autoExtracted = true;
+	}
+
+	/**
+	 * 새 형식의 수치 조건으로 저장한다. 수치가 있으면 단위가 있어야 한다.
+	 * 자동 추출 표시({@code autoExtracted})는 호출하는 쪽의 규약이 달라 건드리지 않는다.
+	 */
+	public void applyNumeric(CriterionStatus status, Metric metric, ConditionOperator operator,
+			Integer valueInt, Integer valueIntMax, AcademicPeriod academicPeriod, BigDecimal gpaScale) {
+		if (valueInt != null && metric == null) {
+			throw new IllegalArgumentException("수치에는 단위가 필요합니다.");
+		}
+		this.criterionStatus = status;
+		this.metric = metric;
+		this.operator = operator == null ? ConditionOperator.EQ : operator;
+		this.valueInt = valueInt;
+		this.valueIntMax = valueIntMax;
+		this.academicPeriod = academicPeriod;
+		this.gpaScale = gpaScale;
+	}
+
+	/** 새 형식의 거주 조건으로 저장한다. 지역은 {@link #refs} 에 있다. */
+	public void applyResidence(CriterionStatus status, ResidenceSubject subject, ResidenceBasis basis,
+			Integer minMonths, LocalDate since) {
+		this.criterionStatus = status;
+		this.residenceSubject = subject;
+		this.residenceBasis = basis;
+		this.residenceMinMonths = minMonths;
+		this.residenceSince = since;
+	}
+
+	/** 수치가 없는 조건의 자동 판정 가능 여부를 남긴다. */
+	public void changeCriterionStatus(CriterionStatus status) {
+		this.criterionStatus = status;
 	}
 }

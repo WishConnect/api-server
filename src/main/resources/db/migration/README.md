@@ -79,6 +79,11 @@ psql -h <RDS_HOST> -U <USER> -d wishconnect -f V20260729_01__add_role_to_users.s
 | `V20261027_01__admin_audit_coverage.sql` | 작업 기록 확장: `admin_audit_log.actor_id` NULL 허용(로그인 실패), action CHECK 에 로그인·LLM 재처리·실패 요청·동기화 등 10개, 기간·관리자·대상 인덱스 3개 | ✅ 2026-10-27 |
 | `V20261028_01__scholarship_review_hold.sql` | 새 장학금 검수 대기: `scholarship.review_held_at`(NULL=공개) + 보류 건 부분 인덱스 + 감사 action CHECK 에 `SCHOLARSHIP_PUBLISH` | ✅ 2026-10-28 |
 | `V20261102_01__scholarship_pipeline_review.sql` | 파이프라인 비교 이력·원본·모델 응답·기존/신규 검증 결과. 운영 정제 데이터는 변경하지 않음 | 미적용 — 신규 JAR 기동 전 적용 |
+| `V20261227_01__scholarship_target_school.sql` | 대상 학교 범위·학교 목록(`scholarship_target_school`)·근거, 게시 대학, 자격 데이터 상태, 자격 잠금 + 조건의 단위·성적 기준·거주 기준. 기존 행은 미확인·미검증으로 시작하고 값을 옮기지 않음 | 미적용 — 신규 JAR 기동 전 적용 |
+| `V20261227_02__scholarship_hold_action.sql` | 감사 action CHECK 에 `SCHOLARSHIP_HOLD`(공개 공고 재점검에서 검수 대기 전환) 추가. 장학금 데이터는 바꾸지 않음 | 미적용 — 배포 전 적용 |
+
+> ⚠️ **`V20261227_01`은 새 백엔드 배포 전에 적용한다.** 컬럼·테이블을 더하기만 하므로 기존 앱이 켜진 상태에서 먼저
+> 적용해도 된다. 기존 `school_id` 와 `value_int` 는 새 컬럼으로 옮기지 않는다. 원문으로 확인한 값이 아니기 때문이다.
 
 > `V20261102_01`은 비교 기능이 꺼져 있어도 새 JAR의 `ddl-auto=validate`에 필요하다.
 > staging 배포는 `*_staging` DB에만 이 SQL을 실행한다. 기존 테이블은 별도 준비해야 한다.
