@@ -155,6 +155,8 @@
 		},
 		necessity: {REQUIRED: '필수 자격', PREFERRED: '우대'},
 		operator: {EQ: '같음', IN: '다음 중 하나', GTE: '이상', LTE: '이하', BETWEEN: '범위'},
+		/** 통합 공고에서 조건이 걸리는 전형(서버 ConditionScope). */
+		routeScope: {COMMON: '모든 전형 공통', ROUTE: '한 전형에만'},
 		/** 조건의 단위·비교 기준(서버 EligibilityCriteria). */
 		criterionStatus: {STRUCTURED: '자동 판정 가능', UNSUPPORTED: '자동 판정 불가'},
 		metric: {GPA: '평점', EARNED_CREDITS: '이수 학점', PERCENTILE: '백분위', GRADE_YEAR: '학년', SEMESTER: '학기', INCOME_BRACKET: '학자금 지원구간'},

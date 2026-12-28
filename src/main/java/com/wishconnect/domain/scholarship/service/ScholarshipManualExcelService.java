@@ -180,7 +180,7 @@ public class ScholarshipManualExcelService {
 		return new ScholarshipManualFullRequest.Condition(type, stored.operator(), necessity,
 				stored.value(), stored.max(), quote, labels, List.of(), List.of(),
 				new ConditionCriterionData(CriterionStatus.STRUCTURED, stored.metric(),
-						null, null, null, null, null, null));
+						null, null, null, null, null, null), null);
 	}
 
 	private Map<String, List<ScholarshipManualFullRequest.Document>> readDocuments(Workbook workbook) {

@@ -7,6 +7,7 @@ import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.Eli
 import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.TargetSchoolData;
 import com.wishconnect.domain.scholarship.dto.ConditionCriterionData;
 import com.wishconnect.domain.scholarship.dto.ConditionFieldErrorResponse;
+import com.wishconnect.domain.scholarship.dto.ConditionRouteData;
 import com.wishconnect.domain.scholarship.dto.EligibilityReviewBlockedResponse;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.AcademicPeriod;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
@@ -14,6 +15,7 @@ import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Metric
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.ResidenceBasis;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.ResidenceSubject;
 import com.wishconnect.domain.scholarship.eligibility.StoredEligibilityCriteriaAssembler;
+import com.wishconnect.domain.scholarship.entity.ConditionScope;
 import com.wishconnect.domain.scholarship.entity.CriterionStatus;
 import com.wishconnect.domain.scholarship.entity.TargetSchoolScope;
 import com.wishconnect.global.exception.CustomDetailException;
@@ -485,7 +487,7 @@ class ScholarshipManualAggregateStoreTest {
 				CriterionStatus.UNSUPPORTED, null, null, null, null, null, null, null);
 		store.update(408L, edit(List.of(new ScholarshipManualFullRequest.Condition(
 				ConditionType.RECOMMENDATION_REQUIRED, null, null, null, null, "학교장 추천서", List.of(), List.of(),
-				List.of(), unsupported)), null));
+				List.of(), unsupported, null)), null));
 
 		ArgumentCaptor<ScholarshipCondition> saved = ArgumentCaptor.forClass(ScholarshipCondition.class);
 		verify(scholarshipConditionRepository).save(saved.capture());
@@ -502,7 +504,7 @@ class ScholarshipManualAggregateStoreTest {
 		assertInvalidCondition(gpa(300, income), "metric");
 		assertInvalidCondition(gpa(480, GPA_BASIS), "gpaScale");
 		assertInvalidCondition(new ScholarshipManualFullRequest.Condition(ConditionType.REGION_RESIDENCY,
-				ConditionOperator.IN, null, null, null, "거주자", List.of(), List.of(), List.of(), RESIDENCE), "status");
+				ConditionOperator.IN, null, null, null, "거주자", List.of(), List.of(), List.of(), RESIDENCE, null), "status");
 	}
 
 	@Test
@@ -547,7 +549,7 @@ class ScholarshipManualAggregateStoreTest {
 	void restoresOldRecordWithoutLosingCurrentUnits() {
 		Scholarship existing = reviewed(411L);
 		ConditionData other = new ConditionData(1L, "ACADEMIC_CRITERIA", "GTE", "REQUIRED", 80, null,
-				"백분위 80 이상", true, List.of(), null);
+				"백분위 80 이상", true, List.of(), null, null);
 
 		store.replaceConditionsFromSnapshot(411L, List.of(recordedGpa(null), other));
 
@@ -559,9 +561,136 @@ class ScholarshipManualAggregateStoreTest {
 		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.UNVERIFIED);
 	}
 
+	// --- 통합 공고의 전형 ---
+
+	private static final ConditionRouteData ROUTE_A = ConditionRouteData.route(1, "가온장학");
+	private static final ConditionRouteData ROUTE_B = ConditionRouteData.route(2, "누리장학");
+
+	/** 평점은 가온장학, 거주는 누리장학 조건으로 나뉜 통합 공고. 검수 전이다. */
+	private Scholarship combined(Long id) {
+		Scholarship value = reviewed(id);
+		value.changeEligibilityDataStatus(DataStatus.REVIEW_REQUIRED, null);
+		ReflectionTestUtils.setField(value, "combined", true);
+		List<ScholarshipCondition> rows = scholarshipConditionRepository.findAllByScholarshipId(id);
+		rows.get(0).applyRoute(ConditionScope.ROUTE, 1, "가온장학");
+		rows.get(1).applyRoute(ConditionScope.ROUTE, 2, "누리장학");
+		return value;
+	}
+
+	private static ScholarshipManualFullRequest.Condition on(ConditionRouteData route,
+			ScholarshipManualFullRequest.Condition c) {
+		return new ScholarshipManualFullRequest.Condition(c.conditionType(), c.operator(), c.necessity(), c.valueInt(),
+				c.valueIntMax(), c.valueString(), c.refLabels(), c.refIds(), c.refCodes(), c.criterion(), route);
+	}
+
+	private ScholarshipManualFullRequest combinedEdit(ScholarshipManualFullRequest.Eligibility eligibility,
+			ScholarshipManualFullRequest.Condition... conditions) {
+		ScholarshipManualFullRequest b = edit(List.of(conditions), eligibility);
+		return new ScholarshipManualFullRequest(b.title(), b.provider(), b.summary(), b.description(),
+				b.scholarshipType(), null, null, b.recruitmentStatus(), null, null, b.homepageUrl(), b.detailUrl(),
+				null, true, null, null, null, null, null, null, null, null, b.source(), b.conditions(), List.of(), null,
+				null, null, eligibility);
+	}
+
+	private List<ScholarshipCondition> savedConditions(int count) {
+		ArgumentCaptor<ScholarshipCondition> saved = ArgumentCaptor.forClass(ScholarshipCondition.class);
+		verify(scholarshipConditionRepository, times(count)).save(saved.capture());
+		return saved.getAllValues();
+	}
+
+	private static final ScholarshipManualFullRequest.Eligibility COMPLETE =
+			eligibility(null, null, null, null, null, true);
+
+	@Test
+	@DisplayName("모든 조건의 전형을 정하면 통합 공고도 검수를 완료하고 잠근다")
+	void completesCombinedNotice() {
+		Scholarship existing = combined(420L);
+
+		store.update(420L, combinedEdit(COMPLETE, on(ROUTE_A, gpa(300, GPA_BASIS)),
+				on(ROUTE_B, region("서울 거주 1년 이상", RESIDENCE))));
+
+		assertThat(savedConditions(2)).extracting(ConditionRouteData::of).containsExactly(ROUTE_A, ROUTE_B);
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
+		assertThat(existing.isEligibilityLocked()).isTrue();
+	}
+
+	@Test
+	@DisplayName("전형 미확인 조건, 하나뿐인 전형, 필수 조건이 없는 전형이 있으면 통합 공고 검수를 완료할 수 없다")
+	void blocksIncompleteCombinedNotice() {
+		combined(421L);
+		ScholarshipManualFullRequest.Condition a = on(ROUTE_A, gpa(300, GPA_BASIS));
+		ScholarshipManualFullRequest.Condition region = region("서울 거주 1년 이상", RESIDENCE);
+		ScholarshipManualFullRequest.Condition preferred = new ScholarshipManualFullRequest.Condition(
+				region.conditionType(), region.operator(), ConditionNecessity.PREFERRED, null, null,
+				region.valueString(), region.refLabels(), region.refIds(), region.refCodes(), region.criterion(), ROUTE_B);
+
+		assertCombinedBlocked("전형 미확인", a, on(ConditionRouteData.UNKNOWN, region));
+		assertCombinedBlocked("두 개 이상", a, on(ConditionRouteData.COMMON, region));
+		assertCombinedBlocked("전형 2(누리장학)", a, preferred);
+	}
+
+	private void assertCombinedBlocked(String reason, ScholarshipManualFullRequest.Condition... conditions) {
+		assertThatThrownBy(() -> store.update(421L, combinedEdit(COMPLETE, conditions)))
+				.isInstanceOfSatisfying(CustomDetailException.class, e -> assertThat(
+						((EligibilityReviewBlockedResponse) e.getDetail()).reasons())
+						.anyMatch(text -> text.contains(reason)));
+	}
+
+	@Test
+	@DisplayName("번호나 이름이 빠진 전형, 공통 조건의 전형 이름, 같은 번호의 다른 이름은 저장하지 않는다")
+	void rejectsInvalidRoute() {
+		assertInvalidRoute("routeNumber", new ConditionRouteData(ConditionScope.ROUTE, 0, "가온장학"));
+		assertInvalidRoute("routeName", new ConditionRouteData(ConditionScope.ROUTE, 1, " "));
+		assertInvalidRoute("routeScope", new ConditionRouteData(ConditionScope.COMMON, 1, null));
+		assertInvalidRoute("routeName", ConditionRouteData.route(2, "다른 이름"));
+	}
+
+	private void assertInvalidRoute(String field, ConditionRouteData route) {
+		combined(422L);
+		assertThatThrownBy(() -> store.update(422L, combinedEdit(null,
+				on(ROUTE_B, region("서울 거주 1년 이상", RESIDENCE)), on(route, gpa(300, GPA_BASIS)))))
+				.isInstanceOfSatisfying(CustomDetailException.class, e -> assertThat(
+						((ConditionFieldErrorResponse) e.getDetail()).field()).isEqualTo(field));
+	}
+
+	@Test
+	@DisplayName("전형을 모르는 요청은 내용이 같은 조건의 전형을 이어받고, 전형만 바꿔도 다시 확인받는다")
+	void inheritsOrChangesRoute() {
+		Scholarship existing = combined(423L);
+		existing.changeEligibilityDataStatus(DataStatus.EXTRACTED, null);
+
+		store.update(423L, combinedEdit(null, gpa(300, null), region("서울 거주 1년 이상", RESIDENCE)));
+		assertThat(savedConditions(2)).extracting(ConditionRouteData::of).containsExactly(ROUTE_A, ROUTE_B);
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.EXTRACTED);
+		assertThat(existing.isEligibilityLocked()).isFalse();
+
+		clearInvocations(scholarshipConditionRepository);
+		store.update(423L, combinedEdit(null, on(ROUTE_B, gpa(300, null)),
+				on(ROUTE_A, region("서울 거주 1년 이상", RESIDENCE))));
+		assertThat(savedConditions(2)).extracting(ConditionCriterionData::of).containsExactly(GPA_BASIS, RESIDENCE);
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.REVIEW_REQUIRED);
+		assertThat(existing.isEligibilityLocked()).isTrue();
+	}
+
+	@Test
+	@DisplayName("감사 기록 복구: 전형을 되살리고, 전형이 없던 옛 기록은 내용이 같은 조건의 전형을 이어받는다")
+	void restoresRoutes() {
+		combined(424L);
+		ConditionData old = recordedGpa(GPA_BASIS);
+		ConditionData recorded = new ConditionData(old.id(), old.conditionType(), old.operator(), old.necessity(),
+				old.valueInt(), old.valueIntMax(), old.valueString(), true, List.of(), GPA_BASIS, ROUTE_B);
+
+		store.replaceConditionsFromSnapshot(424L, List.of(recorded));
+		assertThat(savedConditions(1)).extracting(ConditionRouteData::of).containsExactly(ROUTE_B);
+
+		clearInvocations(scholarshipConditionRepository);
+		store.replaceConditionsFromSnapshot(424L, List.of(old));
+		assertThat(savedConditions(1)).extracting(ConditionRouteData::of).containsExactly(ROUTE_A);
+	}
+
 	private static ConditionData recordedGpa(ConditionCriterionData criterion) {
 		return new ConditionData(1L, "ACADEMIC_CRITERIA", "GTE", "REQUIRED", 300, null,
-				"직전 학기 평점 3.0 이상", true, List.of(), criterion);
+				"직전 학기 평점 3.0 이상", true, List.of(), criterion, null);
 	}
 
 	private static final School KONKUK = school(1L, "건국대학교");
@@ -599,12 +728,12 @@ class ScholarshipManualAggregateStoreTest {
 	private static ScholarshipManualFullRequest.Condition gpa(int value, ConditionCriterionData criterion) {
 		return new ScholarshipManualFullRequest.Condition(ConditionType.ACADEMIC_CRITERIA, ConditionOperator.GTE,
 				ConditionNecessity.REQUIRED, value, null, "직전 학기 평점 3.0 이상", List.of(), List.of(), List.of(),
-				criterion);
+				criterion, null);
 	}
 
 	private static ScholarshipManualFullRequest.Condition region(String text, ConditionCriterionData criterion) {
 		return new ScholarshipManualFullRequest.Condition(ConditionType.REGION_RESIDENCY, ConditionOperator.IN,
-				ConditionNecessity.REQUIRED, null, null, text, List.of(), List.of(17L), List.of(), criterion);
+				ConditionNecessity.REQUIRED, null, null, text, List.of(), List.of(17L), List.of(), criterion, null);
 	}
 
 	private static ScholarshipManualFullRequest.Eligibility eligibility(TargetSchoolScope scope, List<Long> ids,
