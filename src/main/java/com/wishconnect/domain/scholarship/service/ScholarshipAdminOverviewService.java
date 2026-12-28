@@ -9,6 +9,7 @@ import com.wishconnect.domain.scholarship.dto.AdminOverviewResponse;
 import com.wishconnect.domain.scholarship.dto.AdminRawDetailResponse;
 import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse;
 import com.wishconnect.domain.scholarship.dto.ConditionCriterionData;
+import com.wishconnect.domain.scholarship.dto.ConditionRouteData;
 import com.wishconnect.domain.scholarship.dto.RecruitmentStatusCheck;
 import com.wishconnect.domain.scholarship.dto.AdminRawFailureResponse;
 import com.wishconnect.domain.scholarship.dto.AdminScholarshipAnomalyResponse;
@@ -198,7 +199,7 @@ public class ScholarshipAdminOverviewService {
 						value.getNecessity().name(), value.getValueInt(), value.getValueIntMax(),
 						value.getValueString(), value.isAutoExtracted(), value.getRefs().stream()
 								.map(ref -> new AdminScholarshipDetailResponse.RefData(ref.getRefId(), ref.getRefCode()))
-								.toList(), ConditionCriterionData.of(value)))
+								.toList(), ConditionCriterionData.of(value), ConditionRouteData.of(value)))
 				.toList();
 		List<AdminScholarshipDetailResponse.DocumentData> documents = scholarshipDocumentRepository
 				.findAllByScholarshipIdOrderByDisplayOrderAsc(scholarshipId).stream()

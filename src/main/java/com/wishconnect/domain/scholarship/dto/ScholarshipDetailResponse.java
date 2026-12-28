@@ -1,5 +1,7 @@
 package com.wishconnect.domain.scholarship.dto;
 
+import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.UnknownReason;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -26,11 +28,15 @@ public record ScholarshipDetailResponse(
 		List<ScheduleStep> selectionSchedule,
 		List<RequiredDocument> requiredDocuments,
 		@Schema(description = "프로필과 공고를 대조한 추천 이유") List<String> matchReasons,
+		@Schema(description = "최종 자격 상태. 큐레이팅 카드와 같은 판정이며 비로그인·온보딩 미완료는 null", nullable = true) Status eligibilityStatus,
+		@Schema(description = "전형 자체의 필수 조건을 모두 충족한 전형. conditionChecks의 routeId와 같은 값. 전형 구분이 없으면 빈 배열") List<String> matchedRouteIds,
 		@Schema(description = "조건별 MATCH·MISMATCH·UNKNOWN 자격 판정") List<ConditionCheck> conditionChecks,
 		/**
-		 * 한 공고에 여러 장학금이 실려 있으면 true. 이때 {@code conditionChecks} 의 판정은
-		 * 전부 {@code UNKNOWN} 이다 — 조건이 서로 다른 장학금 것이라 판정할 수 없다.
-		 * 화면은 "여러 장학금이 포함된 공고입니다. 원문에서 확인하세요" 로 안내하면 된다.
+		 * 여러 장학금이 한 공고에 실렸는가.
+		 *
+		 * <p>관리자가 전형을 확정하기 전에는 {@code conditionChecks} 가 전부 {@code UNKNOWN} 이고 전형 값이 없다.
+		 * 조건이 어느 장학금의 것인지 알 수 없어서다. 화면은 "여러 장학금이 포함된 공고입니다. 원문에서
+		 * 확인하세요" 로 안내하면 된다. 확정한 뒤에는 {@code routeHeading} 으로 묶어 전형별로 보여줄 수 있다.
 		 */
 		@Schema(description = "하나의 공고에 서로 다른 장학금이 여러 개 포함되었는지") boolean combined,
 		@Schema(description = "자기소개서·면접 필요 여부와 공고 근거") Selection selection
@@ -101,9 +107,12 @@ public record ScholarshipDetailResponse(
 	 *
 	 * <p>{@code result} 는 세 값이다 — {@code MATCH}(충족) / {@code MISMATCH}(불충족) /
 	 * {@code UNKNOWN}(판정 불가). 판정 불가를 불충족처럼 보여주면 자격이 있는데도 포기하게 되므로
-	 * 화면에서도 구분해서 그려야 한다. 로그인하지 않았거나 프로필이 비어 있으면 전부 판정 불가다.
+	 * 화면에서도 구분해서 그려야 한다. 로그인하지 않았거나 온보딩을 끝내지 않았으면 전부 판정 불가다.
 	 *
 	 * <p>{@code necessity} 가 {@code PREFERRED} 인 조건은 불충족이어도 지원할 수 있다(우대사항).
+	 *
+	 * <p>{@code routeId} 가 있으면 그 전형에만 걸리는 조건이다. 한 전형이 불충족이어도 다른 전형을
+	 * 충족하면 지원할 수 있으므로 전형별로 묶어 그려야 한다.
 	 */
 	@Schema(description = "자격·우대 조건 1건에 대한 현재 사용자 판정")
 	public record ConditionCheck(
@@ -111,6 +120,9 @@ public record ScholarshipDetailResponse(
 			String necessity,
 			String requirement,
 			String result,
-			String description) {
+			String description,
+			@Schema(description = "result가 UNKNOWN인 이유. MISSING_PROFILE 프로필 정보 없음 / SOURCE_UNVERIFIED 공고 원문 미확인 / UNSUPPORTED_CONDITION 자동 확인 불가. 그 외에는 null", nullable = true) UnknownReason unknownReason,
+			@Schema(description = "조건이 속한 전형. 모든 전형에 공통이면 null", nullable = true) String routeId,
+			@Schema(description = "공고에 적힌 전형 이름. 공통 조건이면 null", nullable = true) String routeHeading) {
 	}
 }

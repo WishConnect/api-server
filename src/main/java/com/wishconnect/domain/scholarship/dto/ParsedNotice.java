@@ -63,7 +63,9 @@ public record ParsedNotice(
 		/** 대상 학교 범위의 근거가 된 원문 문장. */
 		String targetSchoolEvidence,
 		/** 자격 제한이 없다고 밝힌 원문 문장. */
-		String noRestrictionsEvidence
+		String noRestrictionsEvidence,
+		/** 통합 공고에 실린 전형(장학금) 이름. 순서가 전형 번호가 된다. 예전 결과에는 없어 null 이다. */
+		List<String> routes
 ) {
 
 	/** 대상 학교를 묻지 않던 때의 호출자와의 호환성. */
@@ -76,7 +78,7 @@ public record ParsedNotice(
 		this(title, provider, scholarshipType, applicationStart, applicationEnd, periodEvidence, selectionCount,
 				amount, summary, noticeKind, combined, submissionMethod, submissionChannel, submissionEvidence,
 				essayRequirement, essayEvidence, interviewRequirement, interviewEvidence, documents, conditions,
-				contact, timeline, null, null, null, null);
+				contact, timeline, null, null, null, null, null);
 	}
 
     /** 예전 파싱 결과와 기존 호출자의 호환성. 일정 필드가 없으면 자동 삭제하지 않는다. */
@@ -114,6 +116,7 @@ public record ParsedNotice(
 	 * @param operator     수치 비교 방식 (GTE/LTE/BETWEEN/EQ)
 	 * @param valueInt     수치 기준. 평점은 100배 정수, 소득은 분위, 학년은 학기
 	 * @param valueIntMax  BETWEEN 의 상한
+	 * @param route        걸리는 전형. {@link #COMMON_ROUTE} 또는 {@code routes} 의 이름. 모르면 빈 값
 	 */
 	@JsonIgnoreProperties(ignoreUnknown = true)
 	public record Condition(
@@ -123,8 +126,18 @@ public record ParsedNotice(
 			List<String> refLabels,
 			String operator,
 			Integer valueInt,
-			Integer valueIntMax
+			Integer valueIntMax,
+			String route
 	) {
+
+		/** 모든 전형에 걸리는 조건의 {@code route} 값. */
+		public static final String COMMON_ROUTE = "공통";
+
+		/** 전형을 묻지 않던 때의 호출자와의 호환성. */
+		public Condition(String type, String evidence, String necessity, List<String> refLabels, String operator,
+				Integer valueInt, Integer valueIntMax) {
+			this(type, evidence, necessity, refLabels, operator, valueInt, valueIntMax, null);
+		}
 
 		/**
 		 * 자격요건인지 우대사항인지. 값이 없으면 자격요건으로 본다 — 우대를 자격으로 잘못 보면
@@ -150,6 +163,10 @@ public record ParsedNotice(
 
 	public List<String> safeTargetSchoolNames() {
 		return targetSchoolNames == null ? List.of() : targetSchoolNames;
+	}
+
+	public List<String> safeRoutes() {
+		return routes == null ? List.of() : routes;
 	}
 
 	public List<Condition> safeConditions() {

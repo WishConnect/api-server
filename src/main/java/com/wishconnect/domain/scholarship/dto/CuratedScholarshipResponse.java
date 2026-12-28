@@ -1,5 +1,6 @@
 package com.wishconnect.domain.scholarship.dto;
 
+import com.wishconnect.domain.scholarship.eligibility.EligibilityDecision.Status;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
@@ -16,6 +17,8 @@ import java.util.List;
  *   <li>{@code featured} — 지원 가능한 전체 추천. 프론트가 처음 5개와 더보기를 나눠 그린다.</li>
  *   <li>{@code campusScholarships} — 교내(INTERNAL) 중 <b>사용자 소속 학교</b> 것만.</li>
  *   <li>{@code ineligibleScholarships} — 조건 미충족. 피그마상 별도 섹션이라 분리했다(전체 반환).</li>
+ *   <li>{@code needsVerificationScholarships} — 자격을 확인하지 못한 공고. 지원 가능으로 안내하면 안 되므로
+ *       기존 배열과 섞지 않는다(전체 반환).</li>
  *   <li>{@code otherScholarships} — featured 상위 5개를 제외한 지원 가능 목록. 페이지네이션 대상.</li>
  * </ul>
  *
@@ -27,6 +30,7 @@ import java.util.List;
  *   <tr><td>campus</td><td>-</td><td>잠김</td><td>소속 학교</td></tr>
  *   <tr><td>other</td><td>정렬순 전체</td><td>잠김</td><td>점수순</td></tr>
  *   <tr><td>ineligible</td><td>-</td><td>잠김</td><td>조건 미충족</td></tr>
+ *   <tr><td>needsVerification</td><td>-</td><td>잠김</td><td>자격 확인 필요</td></tr>
  * </table>
  *
  * <p>GUEST·ONBOARDING_REQUIRED 에서는 판정 근거가 없어 {@code matchScore} 가 0,
@@ -41,13 +45,14 @@ public record CuratedScholarshipResponse(
 		@Schema(description = "프로필 완성도(0~100)", example = "80") int profileCompletionRate,
 		@Schema(description = "PERSONALIZED에서만 채워지는 사용자 소속 학교의 교내 장학금") List<ScholarshipCard> campusScholarships,
 		@Schema(description = "PERSONALIZED에서 필수 조건을 충족하지 못한 장학금") List<ScholarshipCard> ineligibleScholarships,
+		@Schema(description = "PERSONALIZED에서 지원 자격을 확인하지 못한 장학금. featured·featuredCount에는 포함되지 않음") List<ScholarshipCard> needsVerificationScholarships,
 		@Schema(description = "GUEST의 일반 목록 또는 PERSONALIZED의 지원 가능한 추천 목록") List<ScholarshipCard> otherScholarships,
 		@Schema(description = "otherScholarships에 대한 1 기반 페이징 정보") Pagination pagination
 ) {
 
 	@Schema(description = "큐레이팅 섹션에 노출할 장학금 카드")
 	public record ScholarshipCard(
-			@Schema(description = "카드 섹션. 이벤트 요청에 그대로 전달", allowableValues = {"featured", "campus", "other", "ineligible"}, example = "other") String section,
+			@Schema(description = "카드 섹션. 이벤트 요청에 그대로 전달", allowableValues = {"featured", "campus", "other", "ineligible", "needsVerification"}, example = "other") String section,
 			@Schema(description = "장학금 ID", example = "1024") Long scholarshipId,
 			@Schema(description = "장학금명", example = "2026 미래인재 성장 장학금") String title,
 			@Schema(description = "운영 기관", example = "한국장학재단") String organization,
@@ -63,12 +68,14 @@ public record CuratedScholarshipResponse(
 			@Schema(description = "오늘 기준 마감까지 남은 날. 마감일이 없으면 null", example = "12") Long dDay,
 			@Schema(description = "노출 당시 추천 점수(0~100)", example = "85") int matchScore,
 			@Schema(description = "프로필과 조건을 대조한 추천 이유") List<String> matchReasons,
-			@Schema(description = "필수 조건 기준 지원 가능 여부") boolean eligible,
+			@Schema(description = "지원 가능 여부. PERSONALIZED에서는 eligibilityStatus가 ELIGIBLE일 때만 true. 개인 판정이 없는 GUEST·ONBOARDING_REQUIRED는 항상 true") boolean eligible,
+			@Schema(description = "자격 판정 상태. 개인 판정이 없는 GUEST·ONBOARDING_REQUIRED는 null", nullable = true) Status eligibilityStatus,
 			@Schema(description = "현재 사용자의 스크랩 여부. 비로그인은 false") boolean isScrapped
 	) {
 
+		/** @param eligibilityStatus 개인 판정을 하지 않은 화면이면 null. 이때 {@code eligible} 은 true 로 둔다 */
 		public static ScholarshipCard of(String section, Scholarship scholarship, String posterUrl, int matchScore,
-				List<String> matchReasons, boolean eligible, boolean isScrapped) {
+				List<String> matchReasons, Status eligibilityStatus, boolean isScrapped) {
 			return new ScholarshipCard(
 					section,
 					scholarship.getId(),
@@ -81,7 +88,8 @@ public record CuratedScholarshipResponse(
 					calculateDday(scholarship.getApplicationEndAt()),
 					matchScore,
 					matchReasons,
-					eligible,
+					eligibilityStatus == null || eligibilityStatus == Status.ELIGIBLE,
+					eligibilityStatus,
 					isScrapped
 			);
 		}

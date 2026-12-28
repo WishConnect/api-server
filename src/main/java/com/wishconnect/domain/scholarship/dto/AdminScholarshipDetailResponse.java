@@ -64,7 +64,8 @@ public record AdminScholarshipDetailResponse(
 	public record ConditionData(Long id, String conditionType, String operator, String necessity,
 			Integer valueInt, Integer valueIntMax, String valueString, boolean autoExtracted,
 			List<RefData> refs,
-			@Schema(description = "단위와 비교 기준. 이 항목이 생기기 전 감사 기록에서만 null") ConditionCriterionData criterion) {
+			@Schema(description = "단위와 비교 기준. 이 항목이 생기기 전 감사 기록에서만 null") ConditionCriterionData criterion,
+			@Schema(description = "통합 공고에서 걸리는 전형. 이 항목이 생기기 전 감사 기록에서만 null") ConditionRouteData route) {
 	}
 	public record RefData(Long refId, String refCode) {
 	}

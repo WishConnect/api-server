@@ -137,6 +137,19 @@ public class ScholarshipCondition extends BaseEntity {
 	@Column(name = "residence_since")
 	private LocalDate residenceSince;
 
+	/** 모든 전형에 공통인지 한 전형의 조건인지. {@code null} 이면 전형 미확인이고 공통으로 추정하지 않는다. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "route_scope", length = 10)
+	private ConditionScope routeScope;
+
+	/** 공고 안의 전형 번호(1부터). {@link ConditionScope#ROUTE} 일 때만 있다. 같은 번호는 같은 전형이다. */
+	@Column(name = "route_number")
+	private Integer routeNumber;
+
+	/** 원문에 적힌 전형(장학금) 이름. {@link ConditionScope#ROUTE} 일 때만 있다. */
+	@Column(name = "route_name", length = 200)
+	private String routeName;
+
 	@Builder
 	private ScholarshipCondition(
 		Scholarship scholarship,
@@ -204,6 +217,17 @@ public class ScholarshipCondition extends BaseEntity {
 		this.residenceBasis = basis;
 		this.residenceMinMonths = minMonths;
 		this.residenceSince = since;
+	}
+
+	/** 이 조건이 걸리는 전형을 남긴다. 번호와 이름은 전형별 조건에만 둔다. */
+	public void applyRoute(ConditionScope scope, Integer number, String name) {
+		boolean route = scope == ConditionScope.ROUTE;
+		if (route != (number != null) || route != (name != null)) {
+			throw new IllegalArgumentException("전형별 조건에만 전형 번호와 이름이 필요합니다.");
+		}
+		this.routeScope = scope;
+		this.routeNumber = number;
+		this.routeName = name;
 	}
 
 	/** 수치가 없는 조건의 자동 판정 가능 여부를 남긴다. */

@@ -23,6 +23,13 @@ import com.wishconnect.domain.scholarship.dto.CuratedFilters;
 import com.wishconnect.domain.scholarship.dto.DeadlineFilter;
 import com.wishconnect.domain.scholarship.dto.CuratedViewMode;
 import com.wishconnect.domain.scholarship.dto.HomeSummaryResponse;
+import com.wishconnect.domain.scholarship.eligibility.DefaultEligibilityEvaluator;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
+import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Evidence;
+import com.wishconnect.domain.scholarship.eligibility.LegacyEligibilityCriteriaAssembler;
+import com.wishconnect.domain.scholarship.eligibility.ScholarshipEligibilityService;
+import com.wishconnect.domain.scholarship.eligibility.TestConditionJudge;
 import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
 import com.wishconnect.domain.scholarship.entity.ConditionRef;
@@ -51,7 +58,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -100,20 +106,36 @@ class ScholarshipRecommendationServiceTest {
 	private UserRepository userRepository;
 
 	/**
-	 * 사는 곳·다니는 학교 관문. 규칙 자체는 {@code ScholarshipEligibilityGateTest} 가 검증하고,
-	 * 여기서는 <b>관문이 어느 목록에 걸리는지</b>만 본다. 기본값은 "전부 통과" 라 기존
-	 * 랭킹·섹션 테스트는 영향을 받지 않는다.
+	 * 다른 학교·지역 전용 공고 관문. 규칙 자체는 {@code ScholarshipEligibilityGateTest} 가 검증하고,
+	 * 여기서는 <b>관문이 어느 목록에 걸리는지</b>만 본다. 기본값은 "전부 통과" 다.
 	 */
 	@Mock
 	private ScholarshipEligibilityGate eligibilityGate;
 
-	@InjectMocks
 	private ScholarshipRecommendationService scholarshipRecommendationService;
 
 	@org.junit.jupiter.api.BeforeEach
-	void allowEverythingByDefault() {
-		// 비로그인·온보딩 미완 화면은 관문까지 가지 않는다. 그 테스트들이 깨지지 않게 lenient 로 둔다.
-		lenient().when(eligibilityGate.belongsTo(any(), any(), any())).thenReturn(true);
+	void setUp() {
+		lenient().when(eligibilityGate.belongsTo(any())).thenReturn(true);
+		ScholarshipEligibilityService eligibilityService = new ScholarshipEligibilityService(
+				scholarshipConditionRepository, userProfileRepository, userFamilyTypeRepository,
+				userInterestRepository, ScholarshipRecommendationServiceTest::assembleAsVerified,
+				TestConditionJudge.create(), new DefaultEligibilityEvaluator());
+		scholarshipRecommendationService = new ScholarshipRecommendationService(scholarshipRepository,
+				essayRepository, insightRepository, eligibilityService, userRepository, scrapRepository,
+				imageRepository, imageStorageService, eligibilityGate);
+	}
+
+	/**
+	 * 섹션과 순서를 보려고 저장 행을 <b>원문 검수가 끝난 공고</b>로 취급한다. 조건이 없으면 제한 없음이다.
+	 * 검수 전 공고의 동작은 {@code EligibilityAndViewRegressionTest} 가 본다.
+	 */
+	private static EligibilityCriteria assembleAsVerified(Scholarship scholarship, List<ScholarshipCondition> rows) {
+		EligibilityCriteria legacy = new LegacyEligibilityCriteriaAssembler().assemble(scholarship, rows);
+		return rows.isEmpty()
+				? new EligibilityCriteria(DataStatus.NO_RESTRICTIONS, new Evidence(null, "제한 없음"),
+						List.of(), List.of())
+				: new EligibilityCriteria(DataStatus.EXTRACTED, null, legacy.commonConditions(), List.of());
 	}
 
 	// ---------- 픽스처 ----------
@@ -143,11 +165,11 @@ class ScholarshipRecommendationServiceTest {
 				"소득 " + maxLevel + "분위 이하");
 	}
 
-	/** 성적 조건. ConditionMatcher 는 valueInt 를 평점×100(3.5 -> 350)으로 읽는다. */
+	/** 성적 조건. valueInt 는 평점×100(3.5 -> 350)이고, 기준 학기와 만점을 명시해야 대조할 수 있다. */
 	private ScholarshipCondition gpaCondition(Scholarship scholarship, String minGpa) {
 		int times100 = new BigDecimal(minGpa).movePointRight(2).intValue();
 		return condition(scholarship, ConditionType.ACADEMIC_CRITERIA, ConditionOperator.GTE, times100,
-				"학점 " + minGpa + " 이상");
+				"누적 평점 " + minGpa + "/4.5 이상");
 	}
 
 	private ScholarshipCondition condition(Scholarship scholarship, ConditionType type,
@@ -179,8 +201,9 @@ class ScholarshipRecommendationServiceTest {
 			profile.completeOnboarding();
 		}
 		given(userProfileRepository.findByUserId(USER_ID)).willReturn(Optional.ofNullable(profile));
-		given(scholarshipRepository.findAllOpenForRecommendation(anyCollection(), any()))
-				.willReturn(scholarships);
+		// 온보딩 전 홈 요약은 공고를 읽지 않는다.
+		lenient().when(scholarshipRepository.findAllOpenForRecommendation(anyCollection(), any()))
+				.thenReturn(scholarships);
 		if (!scholarships.isEmpty()) {
 			// 온보딩 전 화면은 조건을 읽지 않으므로 lenient. 개인화 경로에서만 쓰인다.
 			lenient().when(scholarshipConditionRepository.findAllByScholarshipIn(scholarships))
@@ -270,8 +293,8 @@ class ScholarshipRecommendationServiceTest {
 		CuratedScholarshipResponse response = curate();
 
 		assertThat(idsOf(response.ineligibleScholarships())).doesNotContain(1L);
-		// 우대 불충족이 충족 비율에 반영돼 점수는 만점이 아니다.
-		assertThat(response.featured().get(0).matchScore()).isLessThan(100);
+		// 우대가 맞지 않으면 가점만 없다. 남는 점수는 마감일이 채워진 데 대한 8점뿐이다.
+		assertThat(response.featured().get(0).matchScore()).isEqualTo(8);
 	}
 
 	private UserInterest userInterest(long interestId) {
@@ -303,23 +326,22 @@ class ScholarshipRecommendationServiceTest {
 	}
 
 	@Test
-	@DisplayName("관문에 막힌 공고는 featured·더보기·조건미충족 어디에도 나오지 않는다")
+	@DisplayName("관문에 막힌 미충족 공고는 어느 섹션에도 나오지 않는다")
 	void gateAppliesToEverySection() {
 		Scholarship mine = scholarship(1L, "우리 학교 장학금", ScholarshipType.EXTERNAL,
 				LocalDateTime.now().plusDays(5), LocalDateTime.now().minusDays(30));
 		Scholarship notMine = scholarship(2L, "인천대 교내장학금", ScholarshipType.WORK_STUDY,
 				LocalDateTime.now().plusDays(3), LocalDateTime.now().minusDays(30));
-		stubScholarships(UserProfile.builder().build(), List.of(mine, notMine), List.of());
-
-		// 배너에서만 막고 더보기에 그대로 두면 "더 보기" 를 눌렀을 때 다시 나타난다.
-		// 실제로 그렇게 새고 있었다.
-		lenient().when(eligibilityGate.belongsTo(eq(notMine), any(), any())).thenReturn(false);
+		stubScholarships(UserProfile.builder().incomeLevel(5).build(), List.of(mine, notMine),
+				List.of(incomeCondition(notMine, 3)));
+		given(eligibilityGate.belongsTo(any())).willReturn(false);
 
 		CuratedScholarshipResponse response = curate();
 
 		assertThat(idsOf(response.featured())).containsExactly(1L);
 		assertThat(idsOf(response.otherScholarships())).doesNotContain(2L);
 		assertThat(idsOf(response.ineligibleScholarships())).doesNotContain(2L);
+		assertThat(response.needsVerificationScholarships()).isEmpty();
 	}
 
 	@Test
@@ -530,23 +552,6 @@ class ScholarshipRecommendationServiceTest {
 	}
 
 	@Test
-	@DisplayName("비로그인 상세 판정은 프로필 조회 없이 UNKNOWN을 반환한다")
-	void guestDetailJudgesConditionsAsUnknownWithoutProfileLookup() {
-		Scholarship scholarship = scholarship(1L, "장학금", ScholarshipType.EXTERNAL,
-				LocalDateTime.now().plusDays(5), LocalDateTime.now().minusDays(1));
-		ScholarshipCondition condition = condition(scholarship, ConditionType.ACADEMIC_CRITERIA,
-				ConditionOperator.GTE, 300, "평점 3.0 이상");
-
-		List<ScholarshipRecommendationService.ConditionJudgement> judgements =
-				scholarshipRecommendationService.judgeConditions(null, List.of(condition));
-
-		assertThat(judgements).hasSize(1);
-		assertThat(judgements.get(0).result())
-				.isEqualTo(com.wishconnect.domain.scholarship.util.ConditionMatcher.Result.UNKNOWN);
-		verify(userProfileRepository, never()).findByUserId(any());
-	}
-
-	@Test
 	@DisplayName("그 외 목록은 page/size로 페이지네이션된다")
 	void paginatesOtherScholarships() {
 		List<Scholarship> scholarships = new java.util.ArrayList<>();
@@ -570,7 +575,7 @@ class ScholarshipRecommendationServiceTest {
 	}
 
 	@Test
-	@DisplayName("대체 필터는 ineligible과 other 목록에 공통 적용된다")
+	@DisplayName("필터는 ineligible·needsVerification·other 목록에 공통 적용된다")
 	void filtersLastSectionsByTypeDeadlineAmountAndScrap() {
 		List<Scholarship> scholarships = new java.util.ArrayList<>();
 		List<ScholarshipCondition> conditions = new java.util.ArrayList<>();
@@ -581,8 +586,16 @@ class ScholarshipRecommendationServiceTest {
 			scholarships.add(scholarship);
 			conditions.add(incomeCondition(scholarship, 8));
 		}
+		// 확인 필요 공고 두 건. 8번만 필터(교내·스크랩)에 맞는다.
+		for (int i = 8; i <= 9; i++) {
+			Scholarship unknown = scholarship(i, "장" + i, i == 8 ? ScholarshipType.INTERNAL : ScholarshipType.EXTERNAL,
+					LocalDateTime.now().plusDays(3), LocalDateTime.now());
+			scholarships.add(unknown);
+			conditions.add(condition(unknown, ConditionType.RECOMMENDATION_REQUIRED, ConditionOperator.EQ, null,
+					"학교장 추천서"));
+		}
 		stubScholarships(UserProfile.builder().incomeLevel(3).build(), scholarships, conditions);
-		given(scrapRepository.findScrappedScholarshipIds(eq(USER_ID), anyList())).willReturn(List.of(7L));
+		given(scrapRepository.findScrappedScholarshipIds(eq(USER_ID), anyList())).willReturn(List.of(7L, 8L));
 
 		CuratedScholarshipResponse response = scholarshipRecommendationService.getCuratedScholarships(
 				USER_ID, CuratedSort.DEADLINE, 1, 10,
@@ -590,6 +603,8 @@ class ScholarshipRecommendationServiceTest {
 						7, 1_000_000L, 3_000_000L, true));
 
 		assertThat(idsOf(response.otherScholarships())).containsExactly(7L);
+		assertThat(idsOf(response.needsVerificationScholarships())).containsExactly(8L);
+		assertThat(response.needsVerificationScholarships().get(0).section()).isEqualTo("needsVerification");
 		assertThat(response.ineligibleScholarships()).isEmpty();
 	}
 
@@ -725,7 +740,7 @@ class ScholarshipRecommendationServiceTest {
 		}
 
 		@Test
-		@DisplayName("페르소나C 온보딩 미완(학교만 입력) → 판정 불가라 배제하지 않고, 완성도는 낮게 나온다")
+		@DisplayName("페르소나C 학교만 입력 → 탈락시키지 않고 확인 필요로 구분하며, 완성도는 낮게 나온다")
 		void personaC_partialProfile() {
 			CuratedScholarshipResponse response = runAs(UserProfile.builder()
 					.school(school("연세대학교"))
@@ -733,7 +748,9 @@ class ScholarshipRecommendationServiceTest {
 
 			// 학점·소득을 모르면 탈락시키지 않는다(판정불가는 탈락 사유가 아님)
 			assertThat(response.ineligibleScholarships()).isEmpty();
-			assertThat(idsOf(response.campusScholarships())).containsExactly(1L);
+			assertThat(idsOf(response.needsVerificationScholarships())).containsExactlyInAnyOrder(1L, 2L, 3L, 4L);
+			// 자격을 확인하지 못한 공고는 우리 학교 것이라도 교내 추천에 올리지 않는다.
+			assertThat(response.campusScholarships()).isEmpty();
 			assertThat(response.profileCompletionRate()).isLessThan(50);
 		}
 

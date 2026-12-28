@@ -669,6 +669,7 @@ public class UnivNoticeLlmParsingService {
 		boolean cut = condition.snippet().length() >= UnivNoticeLlmParser.MAX_SNIPPET_CHARS
 				|| ConditionCriterionParser.isCutFromAlternative(condition.snippet(), bodyText);
 		for (ScholarshipCondition entity : entities) {
+			entity.applyRoute(condition.route().scope(), condition.route().number(), condition.route().name());
 			if (REF_TYPES.contains(condition.type())) {
 				StructuredConditionFactory.applyReferences(entity, condition.refLabels(),
 						conditionRefResolver.resolve(condition.type(), condition.refLabels()),

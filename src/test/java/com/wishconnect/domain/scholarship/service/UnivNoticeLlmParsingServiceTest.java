@@ -766,4 +766,40 @@ class UnivNoticeLlmParsingServiceTest {
 		verify(scholarshipConditionRepository, never()).deleteByScholarship(any());
 		verify(scholarshipConditionRepository, never()).saveAll(any());
 	}
+
+	private static final String COMBINED_BODY = """
+			2026학년도 2학기 교외통합장학금 장학생을 모집합니다.
+			신청기간 : 2026. 8. 1. ~ 2026. 8. 14.
+			가온장학 : 직전학기 평점평균 3.5 이상, 누리장학 : 학자금 지원구간 5구간 이하
+			""";
+
+	private static final String COMBINED_RESPONSE = """
+			{"title":"2026학년도 2학기 교외통합장학금","provider":"경희대학교","scholarshipType":"EXTERNAL",
+			 "noticeKind":"RECRUITMENT","combined":true,"documents":[],"routes":["가온장학","누리장학"],
+			 "conditions":[
+			  {"type":"ACADEMIC_CRITERIA","evidence":"직전학기 평점평균 3.5 이상","necessity":"REQUIRED",
+			   "refLabels":[],"operator":"GTE","valueInt":350,"valueIntMax":null,"route":"가온장학"},
+			  {"type":"INCOME_CRITERIA","evidence":"학자금 지원구간 5구간 이하","necessity":"REQUIRED",
+			   "refLabels":[],"operator":"LTE","valueInt":5,"valueIntMax":null,"route":"누리장학"}]}
+			""";
+
+	@Test
+	@DisplayName("통합 공고는 전형을 나눠 저장해도 관리자 검수 대상으로 남긴다")
+	@SuppressWarnings("unchecked")
+	void combinedNoticeKeepsRoutesAndNeedsReview() {
+		Scholarship existing = existingScholarship();
+		givenPendingTargets(List.of(raw(902L, html(COMBINED_BODY), existing, ParseStatus.PENDING)));
+		given(rawScholarshipRepository.countByScholarship(existing)).willReturn(1L);
+		given(llmClient.chat(any())).willReturn(COMBINED_RESPONSE);
+
+		service.parse(20, false, false);
+
+		org.mockito.ArgumentCaptor<List<com.wishconnect.domain.scholarship.entity.ScholarshipCondition>> saved =
+				org.mockito.ArgumentCaptor.forClass(List.class);
+		verify(scholarshipConditionRepository).saveAll(saved.capture());
+		assertThat(saved.getValue()).extracting(row -> row.getRouteNumber() + " " + row.getRouteName())
+				.containsExactly("1 가온장학", "2 누리장학");
+		assertThat(existing.isCombined()).isTrue();
+		assertThat(existing.getEligibilityDataStatus()).isEqualTo(DataStatus.REVIEW_REQUIRED);
+	}
 }
