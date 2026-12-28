@@ -421,7 +421,7 @@
 		{name: 'essayEvidence', label: '자기소개서 근거 문장'},
 		{name: 'interviewRequirement', label: '면접', type: 'select', group: 'requirement', blank: '언급 없음'},
 		{name: 'interviewEvidence', label: '면접 근거 문장'},
-		{name: 'combined', label: '통합 공고', type: 'checkbox', tip: '한 게시물에 여러 장학금이 함께 실린 공고입니다.'},
+		{name: 'combined', label: '통합 공고', type: 'checkbox', tip: '한 게시물에 여러 장학금이 함께 실린 공고입니다. 조건마다 전형을 정하고 검수를 완료해야 전형별로 판정합니다.'},
 		{name: 'rawHtml', label: '원문 HTML 또는 본문', type: 'textarea', wide: true, createOnly: true,
 			help: '원문을 보관해야 할 때 붙여 넣습니다.'}
 	];
@@ -472,7 +472,7 @@
 			'<input type="hidden" data-field="refIds" value="' + esc(refs.filter(r => r.refId != null).map(r => r.refId).join(',')) + '">' +
 			'<input type="hidden" data-field="refCodes" value="' + esc(refs.filter(r => r.refCode).map(r => r.refCode).join(',')) + '">' +
 			(refs.length ? '<span class="badge" title="기존 참조 ' + esc(refs.map(r => r.refCode || r.refId).join(', ')) + '">참조 ' + refs.length + '</span>' : '') +
-			'<button type="button" class="btn btn-sm btn-danger-ghost" data-remove>삭제</button>' + WC.eligibility.criterionHtml(value);
+			'<button type="button" class="btn btn-sm btn-danger-ghost" data-remove>삭제</button>' + WC.eligibility.criterionHtml(value) + WC.eligibility.routeHtml(value);
 		row.querySelector('[data-remove]').onclick = () => row.remove();
 		WC.eligibility.bindCriterion(row);
 		return row;
@@ -896,7 +896,7 @@
 				valueInt: get('valueInt').value === '' ? null : Number(get('valueInt').value),
 				valueIntMax: get('valueIntMax').value === '' ? null : Number(get('valueIntMax').value),
 				refLabels: list(get('refLabels').value), refIds: list(get('refIds').value).map(Number), refCodes: list(get('refCodes').value),
-				criterion: WC.eligibility.readCriterion(row)
+				criterion: WC.eligibility.readCriterion(row), route: WC.eligibility.readRoute(row)
 			};
 		});
 		const documents = [...root.querySelectorAll('[data-kind="document"]')].map((row, index) => {
@@ -948,7 +948,8 @@
 		const conditionList = body.querySelector('[data-list="condition"]'), documentList = body.querySelector('[data-list="document"]');
 		(detail ? detail.conditions || [] : []).forEach(c => conditionList.appendChild(conditionRow(c)));
 		(detail ? detail.documents || [] : []).forEach(d => documentList.appendChild(documentRow(d)));
-		body.querySelector('[data-add="condition"]').onclick = () => conditionList.appendChild(conditionRow());
+		const refreshRoutes = WC.eligibility.bindRoutes(body);
+		body.querySelector('[data-add="condition"]').onclick = () => { conditionList.appendChild(conditionRow()); refreshRoutes(); };
 		body.querySelector('[data-add="document"]').onclick = () => documentList.appendChild(documentRow());
 		WC.eligibility.mount(body.querySelector('[data-eligibility-slot]'), detail ? values : {}, detail && detail.targetSchoolSuggestion);
 		if (mode === 'edit') mountSchedule(body, {mode, detail});
@@ -1010,7 +1011,7 @@
 	}
 	const conditionText = c => label('conditionType', c.conditionType, '유형 없음') + ' · ' + label('necessity', c.necessity) + ' · ' +
 		label('operator', c.operator) + ' · ' + (c.valueString || '') + ([c.valueInt, c.valueIntMax].some(v => v != null) ? ' (' + [c.valueInt, c.valueIntMax].filter(v => v != null).join('~') + ')' : '') +
-		' · ' + (WC.audit.criterionText(c) || '단위 미확인');
+		' · ' + (WC.audit.criterionText(c) || '단위 미확인') + (WC.audit.routeText(c) ? ' · ' + WC.audit.routeText(c) : '');
 	const documentText = d => d.name + (d.essay ? ' (자기소개서)' : '') + (d.downloadUrl ? ' · 양식 링크' : '');
 
 	/** 저장 전 비교: 바뀐 필드만 [이름, 이전, 이후] 로. 조건·서류는 추가·삭제된 항목으로. */
@@ -2671,7 +2672,8 @@
 		['auditAction', 'auditActor', 'auditTargetType', 'auditSize'].forEach(id => $(id).addEventListener('change', () => { pageNo.audit = 0; loadAudit(); }));
 
 		resetManualForm();
-		$('manualAddCondition').onclick = () => $('manualConditions').appendChild(conditionRow());
+		const refreshManualRoutes = WC.eligibility.bindRoutes($('manualForm'));
+		$('manualAddCondition').onclick = () => { $('manualConditions').appendChild(conditionRow()); refreshManualRoutes(); };
 		$('manualAddDocument').onclick = () => $('manualDocuments').appendChild(documentRow());
 		$('manualForm').addEventListener('submit', submitManual);
 		$('manualReset').onclick = () => ui.confirmAction({

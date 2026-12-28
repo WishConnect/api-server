@@ -6,8 +6,10 @@ import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.Eli
 import com.wishconnect.domain.scholarship.dto.AdminScholarshipDetailResponse.TargetSchoolData;
 import com.wishconnect.domain.scholarship.dto.ConditionCriterionData;
 import com.wishconnect.domain.scholarship.dto.ConditionFieldErrorResponse;
+import com.wishconnect.domain.scholarship.dto.ConditionRouteData;
 import com.wishconnect.domain.scholarship.dto.EligibilityReviewBlockedResponse;
 import com.wishconnect.domain.scholarship.dto.ScholarshipManualFullRequest;
+import com.wishconnect.domain.scholarship.eligibility.ConditionRoutes;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.DataStatus;
 import com.wishconnect.domain.scholarship.eligibility.EligibilityCriteria.Metric;
@@ -16,6 +18,7 @@ import com.wishconnect.domain.scholarship.eligibility.StoredEligibilityCriteriaA
 import com.wishconnect.domain.scholarship.entity.ConditionNecessity;
 import com.wishconnect.domain.scholarship.entity.ConditionOperator;
 import com.wishconnect.domain.scholarship.entity.ConditionRef;
+import com.wishconnect.domain.scholarship.entity.ConditionScope;
 import com.wishconnect.domain.scholarship.entity.ConditionType;
 import com.wishconnect.domain.scholarship.entity.CriterionStatus;
 import com.wishconnect.domain.scholarship.entity.Scholarship;
@@ -29,9 +32,11 @@ import com.wishconnect.global.exception.ErrorCode;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -63,9 +68,9 @@ public class ScholarshipEligibilityEditor {
 		}
 	}
 
-	private record Row(Content content, ConditionCriterionData criterion) {
+	private record Row(Content content, ConditionCriterionData criterion, ConditionRouteData route) {
 		static Row of(ScholarshipCondition row) {
-			return new Row(Content.of(row), ConditionCriterionData.of(row));
+			return new Row(Content.of(row), ConditionCriterionData.of(row), ConditionRouteData.of(row));
 		}
 	}
 
@@ -88,38 +93,55 @@ public class ScholarshipEligibilityEditor {
 	}
 
 	/**
-	 * 조건 한 줄의 단위와 비교 기준을 채운다.
+	 * 조건 한 줄의 단위·비교 기준과 전형을 채운다.
 	 *
 	 * @param criterion null 이면 단위를 모르는 요청이라 내용이 같은 옛 조건의 값을 이어받는다. 없으면 단위 미확인
+	 * @param route     null 이면 전형을 모르는 요청이라 같은 방식으로 이어받는다. 없으면 전형 미확인
 	 */
-	public void applyCriterion(ScholarshipCondition condition, ConditionCriterionData criterion, Before before,
-			int index, boolean allLabelsResolved) {
+	public void applyCriterion(ScholarshipCondition condition, ConditionCriterionData criterion,
+			ConditionRouteData route, Before before, int index, boolean allLabelsResolved) {
 		Content content = Content.of(condition);
-		if (criterion == null) {
-			write(condition, takeSame(before, content));
-			return;
+		Row same = take(before, content, criterion, route);
+		// 단위와 전형 중 하나만 고친 요청이면 생략한 쪽은 내용이 같은 옛 조건에서 이어받는다.
+		Row inherited = same != null || (criterion != null && route != null) ? same : take(before, content, null, null);
+		ConditionRouteData newRoute = route != null ? route
+				: inherited != null ? inherited.route() : ConditionRouteData.UNKNOWN;
+		if (same == null) {
+			validate(newRoute, index);
 		}
-		Row row = new Row(content, criterion);
-		write(condition, criterion);
+		condition.applyRoute(newRoute.scope(), newRoute.number(), newRoute.name());
+		write(condition, criterion != null ? criterion
+				: inherited != null ? inherited.criterion() : ConditionCriterionData.UNKNOWN);
 		// 바꾸지 않은 조건은 다시 검사하지 않는다. 다른 칸만 고친 저장이 막히면 안 된다.
-		if (!before.unmatched.remove(row)) {
+		if (same == null && criterion != null) {
 			validate(condition, criterion, index, allLabelsResolved);
 		}
 	}
 
-	private static ConditionCriterionData takeSame(Before before, Content content) {
+	/** 아직 짝짓지 않은 옛 행 가운데 같은 것을 하나 꺼낸다. null 인 기준은 비교하지 않는다. */
+	private static Row take(Before before, Content content, ConditionCriterionData criterion,
+			ConditionRouteData route) {
 		for (Row row : before.unmatched) {
-			if (row.content().equals(content)) {
+			if (row.content().equals(content) && (criterion == null || criterion.equals(row.criterion()))
+					&& (route == null || route.equals(row.route()))) {
 				before.unmatched.remove(row);
-				return row.criterion();
+				return row;
 			}
 		}
-		return ConditionCriterionData.UNKNOWN;
+		return null;
 	}
 
-	/** 감사 기록의 값을 검사 없이 되살린다. 단위가 없던 옛 기록이면 내용이 같은 지금 조건의 값을 쓴다. */
-	public void restoreCriterion(ScholarshipCondition condition, ConditionCriterionData recorded, Before before) {
-		write(condition, recorded == null ? takeSame(before, Content.of(condition)) : recorded);
+	/** 감사 기록의 값을 검사 없이 되살린다. 단위나 전형이 없던 옛 기록이면 내용이 같은 지금 조건의 값을 쓴다. */
+	public void restoreCriterion(ScholarshipCondition condition, ConditionCriterionData criterion,
+			ConditionRouteData route, Before before) {
+		Row same = criterion != null && route != null ? null : take(before, Content.of(condition), criterion, route);
+		if (same == null && (criterion == null || route == null)) {
+			same = take(before, Content.of(condition), null, null);
+		}
+		ConditionRouteData restored = route != null ? route : same != null ? same.route() : ConditionRouteData.UNKNOWN;
+		condition.applyRoute(restored.scope(), restored.number(), restored.name());
+		write(condition, criterion != null ? criterion
+				: same != null ? same.criterion() : ConditionCriterionData.UNKNOWN);
 	}
 
 	private static void write(ScholarshipCondition condition, ConditionCriterionData value) {
@@ -176,6 +198,36 @@ public class ScholarshipEligibilityEditor {
 		}
 	}
 
+	private static void validate(ConditionRouteData route, int index) {
+		if (route.scope() != ConditionScope.ROUTE) {
+			if (route.number() != null || route.name() != null) {
+				throw invalid(index, "routeScope", "전형 번호와 이름은 전형별 조건에만 넣을 수 있습니다.");
+			}
+			return;
+		}
+		if (route.number() == null || route.number() < 1) {
+			throw invalid(index, "routeNumber", "전형 번호를 1 이상으로 넣으세요.");
+		}
+		if (route.name() == null || route.name().length() > ConditionRouteData.MAX_NAME_LENGTH) {
+			throw invalid(index, "routeName", "원문에 적힌 전형 이름을 200자 이내로 넣으세요.");
+		}
+	}
+
+	/** 번호가 같으면 같은 전형이다. 이름이 다르면 어느 쪽이 맞는지 알 수 없다. */
+	private static void validateRouteNames(List<ScholarshipCondition> conditions) {
+		Map<Integer, String> names = new HashMap<>();
+		for (int i = 0; i < conditions.size(); i++) {
+			ScholarshipCondition condition = conditions.get(i);
+			if (condition.getRouteScope() == ConditionScope.ROUTE) {
+				String first = names.putIfAbsent(condition.getRouteNumber(), condition.getRouteName());
+				if (first != null && !first.equals(condition.getRouteName())) {
+					throw invalid(i, "routeName", "전형 " + condition.getRouteNumber() + "의 이름이 '" + first
+							+ "'인 조건이 있습니다. 같은 번호에는 같은 이름을 넣으세요.");
+				}
+			}
+		}
+	}
+
 	private static String judgeHint(ConditionType type) {
 		return switch (type) {
 			case INCOME_CRITERIA, ACADEMIC_CRITERIA, GRADE_LEVEL ->
@@ -195,6 +247,7 @@ public class ScholarshipEligibilityEditor {
 	/** 저장한 조건을 기준으로 대상 학교·잠금·상태를 정한다. */
 	public void apply(Scholarship scholarship, ScholarshipManualFullRequest.Eligibility input, Before before,
 			List<ScholarshipCondition> saved) {
+		validateRouteNames(saved);
 		boolean completed = input != null && Boolean.TRUE.equals(input.reviewCompleted());
 		Boolean locked = input == null ? null : input.locked();
 		if (completed && Boolean.FALSE.equals(locked)) {
@@ -265,8 +318,9 @@ public class ScholarshipEligibilityEditor {
 	private void complete(Scholarship scholarship, List<ScholarshipCondition> conditions, String noRestrictions) {
 		List<String> reasons = new ArrayList<>();
 		TargetSchoolScope scope = scholarship.getTargetSchoolScope();
-		if (scholarship.isCombined()) {
-			reasons.add("여러 장학금을 묶은 통합 공고는 조건이 어느 장학금의 것인지 알 수 없어 확정할 수 없습니다.");
+		boolean routed = ConditionRoutes.isRouted(scholarship, conditions);
+		if (routed) {
+			reasons.addAll(ConditionRoutes.problems(conditions));
 		}
 		if (scope == TargetSchoolScope.UNKNOWN) {
 			reasons.add("대상 학교를 지정하세요.");
@@ -279,7 +333,7 @@ public class ScholarshipEligibilityEditor {
 			reasons.add("단위 미확인 조건이 있습니다. 단위를 고르거나 자동 판정 불가로 표시하세요.");
 		}
 		EligibilityCriteria criteria = assembler.assemble(scholarship, conditions);
-		boolean hasRequired = criteria.commonConditions().stream()
+		boolean hasRequired = routed || criteria.commonConditions().stream()
 				.anyMatch(condition -> condition.necessity() == ConditionNecessity.REQUIRED);
 		if (!hasRequired && scope == TargetSchoolScope.NATIONWIDE && !StringUtils.hasText(noRestrictions)) {
 			reasons.add("필수 조건이 없습니다. 자격 제한이 없다고 적힌 근거 문장을 넣거나 필수 조건을 추가하세요.");

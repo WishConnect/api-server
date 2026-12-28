@@ -3,6 +3,7 @@
  *
  * - 대상 학교 편집: 범위, 학교 목록에서 고르기, 근거 문장, 검수 완료, 자동 수집 값으로 되돌리기
  * - 조건 행의 단위·비교 기준 편집
+ * - 통합 공고 조건이 걸리는 전형 편집
  *
  * 규칙은 서버 ScholarshipEligibilityEditor 가 정한다. 여기서는 값을 모으고 서버가 알려 준 이유를 보여 준다.
  */
@@ -58,7 +59,7 @@
 			const type = get('conditionType').value, metric = row.querySelector('[data-c="metric"]'), status = row.querySelector('[data-c="status"]');
 			if (event && event.target === get('conditionType')) metric.innerHTML = metricOptions(type, metric.value);
 			// 단위나 기준을 골랐으면 자동 판정 조건이라는 뜻이다. 비워 두면 서버가 저장을 거절한다.
-			if (event && event.target.dataset.c && event.target !== status && event.target.value !== '' && !status.value) status.value = 'STRUCTURED';
+			if (event && event.target.closest('[data-for]') && event.target !== status && event.target.value !== '' && !status.value) status.value = 'STRUCTURED';
 			row.querySelectorAll('[data-for]').forEach(box => {
 				box.hidden = box.dataset.for !== '*' && !box.dataset.for.split(' ').includes(type);
 			});
@@ -71,15 +72,59 @@
 		refresh();
 	}
 
+	/* ================================================================== 통합 공고의 전형 */
+
+	/** 조건 행의 전형 줄. 통합 공고이거나 저장된 전형이 있을 때만 보인다. */
+	function routeHtml(condition) {
+		const r = condition.route || {};
+		return '<div class="criterion-row" data-route>' +
+			'<span class="criterion-field"><select class="select" data-c="routeScope" aria-label="걸리는 전형">' + options('routeScope', r.scope, '전형 미확인') + '</select></span>' +
+			'<span class="criterion-field" data-route-only><input class="input" style="width:110px" data-c="routeNumber" type="number" min="1" placeholder="전형 번호" aria-label="전형 번호" value="' + esc(r.number == null ? '' : r.number) + '"></span>' +
+			'<span class="criterion-field" data-route-only><input class="input" data-c="routeName" maxlength="200" placeholder="전형 이름(공고 표기)" aria-label="전형 이름" value="' + esc(r.name || '') + '"></span></div>';
+	}
+
+	function readRoute(row) {
+		const get = name => row.querySelector('[data-c="' + name + '"]').value;
+		const scope = get('routeScope') || null;
+		if (scope !== 'ROUTE') return {scope, number: null, name: null};
+		return {scope, number: get('routeNumber') === '' ? null : Number(get('routeNumber')), name: textOrNull(get('routeName'))};
+	}
+
+	/** 통합 공고 체크와 조건 행의 변화에 맞춰 전형 칸을 보이거나 숨긴다. form 은 조건 행을 모두 담은 요소. */
+	function bindRoutes(form) {
+		const rows = () => [...form.querySelectorAll('[data-kind="condition"]')];
+		const refresh = () => {
+			const combined = form.querySelector('[name="combined"]');
+			const routed = Boolean(combined && combined.checked) || rows().some(row => readRoute(row).scope);
+			rows().forEach(row => {
+				row.querySelector('[data-route]').hidden = !routed;
+				row.querySelectorAll('[data-route-only]').forEach(box => { box.hidden = readRoute(row).scope !== 'ROUTE'; });
+			});
+		};
+		form.addEventListener('change', event => {
+			// 이미 쓴 번호를 고르면 그 전형의 이름을 채운다. 같은 번호에 다른 이름은 서버가 거절한다.
+			if (event.target.dataset.c === 'routeNumber') {
+				const row = event.target.closest('[data-kind="condition"]'), number = readRoute(row).number;
+				const same = rows().filter(other => other !== row).map(readRoute).find(r => r.number != null && r.number === number && r.name);
+				const name = row.querySelector('[data-c="routeName"]');
+				if (same && !name.value) name.value = same.name;
+			}
+			refresh();
+		});
+		refresh();
+		return refresh;
+	}
+
 	/** 상세 패널의 조건 한 칸: 원문 문장, 저장값, 단위, 비교 방식을 나란히. */
 	function conditionBoxHtml(c) {
 		const criterion = c.criterion || EMPTY_CRITERION;
 		const numbers = [c.valueInt, c.valueIntMax].filter(v => v != null).join(' ~ ');
-		const reading = WC.audit.criterionText(c);
+		const reading = WC.audit.criterionText(c), route = WC.audit.routeText(c);
 		return '<div class="box"><b>' + esc(label('conditionType', c.conditionType)) + '</b> · ' + esc(label('necessity', c.necessity)) + ' ' +
 			(criterion.status ? badge('criterionStatus', criterion.status) : '<span class="badge b-warning">단위 미확인</span>') +
 			(c.autoExtracted ? ' <span class="badge" title="LLM 이 자동으로 뽑은 조건">자동</span>' : '') +
 			'<dl class="kv"><dt>원문 문장</dt><dd>' + esc(c.valueString || '-') + '</dd>' +
+			(route ? '<dt>전형</dt><dd>' + esc(route) + '</dd>' : '') +
 			(numbers ? '<dt>저장값</dt><dd>' + esc(numbers) + '</dd><dt>단위</dt><dd>' + esc(label('metric', criterion.metric, '미확인')) + '</dd>' : '') +
 			'<dt>비교 방식</dt><dd>' + esc(label('operator', c.operator)) + '</dd>' +
 			(reading ? '<dt>판정 기준</dt><dd>' + esc(reading) + '</dd>' : '') + '</dl></div>';
@@ -122,7 +167,7 @@
 			'<div class="form-field wide"><label>근거 문장</label><textarea class="textarea" data-e="evidence" maxlength="2000" placeholder="공고 문장을 그대로 붙여 넣으세요">' + esc(initial.evidence) + '</textarea>' +
 				'<span class="field-help">일부 대학과 전국 대학은 근거 문장이 있어야 검수를 완료할 수 있습니다.</span></div>' +
 			'<div class="form-field wide"><label class="check"><input type="checkbox" data-e="completed"> 원문을 확인했고 자격 정보 검수를 완료합니다</label>' +
-				'<span class="field-help">대상 학교와 모든 조건의 단위를 확인한 뒤 고르세요. 고르지 않고 내용만 바꾸면 "확인 필요" 상태가 됩니다.</span></div>' +
+				'<span class="field-help">대상 학교와 모든 조건의 단위를 확인한 뒤 고르세요. 통합 공고는 원문의 전형이 빠짐없이 들어갔는지도 확인하세요. 고르지 않고 내용만 바꾸면 "확인 필요" 상태가 됩니다.</span></div>' +
 			'<div class="form-field wide" data-e="noRestrictionsBox"><label>자격 제한이 없다는 근거 문장</label><textarea class="textarea" data-e="noRestrictions" maxlength="2000">' + esc(status.noRestrictionsEvidence || '') + '</textarea>' +
 				'<span class="field-help">전국 대학 대상이고 필수 조건이 없을 때만 필요합니다.</span></div>' +
 			(s.eligibilityLocked ? '<div class="form-field wide"><label class="check"><input type="checkbox" data-e="unlock"> 자동 수집 값으로 되돌리기</label>' +
@@ -222,5 +267,5 @@
 		return error;
 	}
 
-	WC.eligibility = {criterionHtml, readCriterion, bindCriterion, conditionBoxHtml, detailHtml, mount, editorIn, describeServerError};
+	WC.eligibility = {criterionHtml, readCriterion, bindCriterion, routeHtml, readRoute, bindRoutes, conditionBoxHtml, detailHtml, mount, editorIn, describeServerError};
 })(window);

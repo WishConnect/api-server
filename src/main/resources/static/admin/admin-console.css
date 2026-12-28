@@ -211,7 +211,7 @@ input[type=file] { font-size: var(--fs-md); max-width: 100%; }
 .edit-row .grow { flex: 1 1 200px; min-width: 160px; }
 .edit-row .input, .edit-row .select { height: 30px; }
 .criterion-row { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
-.criterion-field[hidden] { display: none; }
+.criterion-row[hidden], .criterion-field[hidden] { display: none; }
 .form-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-4); }
 /* 선발 일정 편집기(통합 수정·수기 등록) */
 .schedule-editor { padding: var(--sp-3); border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-surface); }

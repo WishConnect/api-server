@@ -184,7 +184,7 @@ public class ScholarshipManualAggregateStore {
 				}
 			}
 			condition.applyRefs(refs);
-			eligibilityEditor.restoreCriterion(condition, data.criterion(), before);
+			eligibilityEditor.restoreCriterion(condition, data.criterion(), data.route(), before);
 			scholarshipConditionRepository.save(condition);
 			saved.add(condition);
 		}
@@ -320,7 +320,7 @@ public class ScholarshipManualAggregateStore {
 				if (refCode != null && !refCode.isBlank()) refs.add(ConditionRef.ofCode(refCode.trim()));
 			}
 			condition.applyRefs(refs);
-			eligibilityEditor.applyCriterion(condition, request.criterion(), before, i,
+			eligibilityEditor.applyCriterion(condition, request.criterion(), request.route(), before, i,
 					labels.isEmpty() || conditionRefResolver.resolvesAll(request.conditionType(), labels));
 			scholarshipConditionRepository.save(condition);
 			saved.add(condition);

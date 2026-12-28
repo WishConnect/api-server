@@ -185,6 +185,20 @@ test('단위만 바뀌어도 조건 변경으로 보고, 단위 기록이 없던
 	assert.equal(A.diffSnapshots(snapshot(null), gpa).changes.length, 0);
 });
 
+test('조건의 전형이 바뀌면 조건 변경으로 보고, 전형 기록이 없던 옛 기록과는 비교하지 않는다', () => {
+	const unknown = {scope: null, number: null, name: null};
+	const snapshot = route => ({scholarship: {}, conditions: [Object.assign({conditionType: 'GRADE_LEVEL', valueString: '2학년 이상',
+		criterion: {status: 'UNSUPPORTED'}}, route && {route})]});
+	const first = {scope: 'ROUTE', number: 1, name: '가온장학'};
+	assert.equal(A.routeText({route: first}), '전형 1: 가온장학');
+	assert.equal(A.routeText({route: {scope: 'COMMON', number: null, name: null}}), '모든 전형 공통');
+	assert.equal(A.routeText({route: unknown}), '');
+	assert.equal(A.routeText({}), '');
+	assert.equal(A.diffSnapshots(snapshot(unknown), snapshot(first)).changes.length, 1);
+	assert.equal(A.diffSnapshots(snapshot(first), snapshot(first)).changes.length, 0);
+	assert.equal(A.diffSnapshots(snapshot(null), snapshot(first)).changes.length, 0);
+});
+
 test('대상 학교·검수 상태·잠금은 한글로 비교하고, 키가 없던 옛 기록은 건너뛴다', () => {
 	const before = {scholarship: {targetSchool: {scope: 'UNKNOWN', schools: [], evidence: null}, eligibilityStatus: {dataStatus: 'UNVERIFIED'}, eligibilityLocked: false}};
 	const after = {scholarship: {targetSchool: {scope: 'SPECIFIC', schools: [{id: 1, name: '건국대학교'}], evidence: '건국대 재학생'},

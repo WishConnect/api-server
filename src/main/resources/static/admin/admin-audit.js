@@ -118,6 +118,14 @@
 		return parts.join(', ') || '자동 판정 가능';
 	}
 
+	/** 통합 공고에서 걸리는 전형. 구분이 없으면 빈 문자열. */
+	function routeText(c) {
+		const r = c.route;
+		if (!r || !r.scope) return '';
+		return r.scope === 'ROUTE' ? '전형 ' + r.number + ': ' + r.name : label('routeScope', r.scope);
+	}
+	const routeKey = r => r ? [r.scope ?? null, r.number ?? null, r.name ?? null] : null;
+
 	/** 비교용 단위. 단위 기록이 없던 옛 조건은 null. */
 	const criterionKey = k => k ? [k.status ?? null, k.metric ?? null, k.academicPeriod ?? null, k.gpaScale == null ? null : Number(k.gpaScale),
 		k.residenceSubject ?? null, k.residenceBasis ?? null, k.residenceMinMonths ?? null, k.residenceSince ?? null] : null;
@@ -127,7 +135,7 @@
 		const range = rangeText(c.valueInt, c.valueIntMax);
 		return [label('conditionType', c.conditionType, '유형 없음'), label('necessity', c.necessity, '필수 여부 없음'),
 			label('operator', c.operator, '비교 방식 없음'), (c.valueString || '(조건 문장 없음)') + (range ? ' (' + range + ')' : '')]
-			.concat(criterionText(c) || []).join(' · ');
+			.concat(criterionText(c) || [], routeText(c) || []).join(' · ');
 	}
 	const documentSentence = d => (d.name || '(서류명 없음)') + (d.essay ? ' · 자기소개서' : '') + (d.downloadUrl ? ' · 양식 링크 있음' : '');
 	function timelineDate(t) {
@@ -149,7 +157,7 @@
 	const LIST_RULES = {
 		conditions: {
 			key: c => JSON.stringify([c.conditionType, c.necessity, c.operator, c.valueInt ?? null, c.valueIntMax ?? null,
-				c.valueString || null, Boolean(c.autoExtracted), sortedRefs(c.refs), criterionKey(c.criterion)]),
+				c.valueString || null, Boolean(c.autoExtracted), sortedRefs(c.refs), criterionKey(c.criterion), routeKey(c.route)]),
 			pair: c => c.conditionType, sentence: conditionSentence
 		},
 		documents: {
@@ -237,11 +245,12 @@
 		LIST_FIELDS.forEach(key => {
 			if (!(key in before.lists) || !(key in after.lists)) return;
 			let [oldRows, newRows] = [before.lists[key], after.lists[key]];
-			// 단위 기록이 없던 옛 기록과는 단위를 빼고 비교한다. 없음 ≠ 미확인.
-			if (key === 'conditions' && oldRows.concat(newRows).some(row => !row.criterion)) {
-				const strip = row => Object.assign({}, row, {criterion: null});
+			// 단위나 전형 기록이 없던 옛 기록과는 그 항목을 빼고 비교한다. 없음 ≠ 미확인.
+			['criterion', 'route'].forEach(name => {
+				if (key !== 'conditions' || oldRows.concat(newRows).every(row => row[name])) return;
+				const strip = row => Object.assign({}, row, {[name]: null});
 				[oldRows, newRows] = [oldRows.map(strip), newRows.map(strip)];
-			}
+			});
 			const diff = listDiff(key, oldRows, newRows);
 			if (!diff.total && !diff.orderOnly) return;
 			changes.push({key, label: fieldLabel(key), type: 'list', diff, beforeCount: before.lists[key].length, afterCount: after.lists[key].length});
@@ -472,7 +481,7 @@
 
 	WC.audit = {
 		// 순수 함수(테스트 대상)
-		normalizeSnapshot, formatValue, diffSnapshots, listDiff, wordDiff, conditionSentence, criterionText, documentSentence, timelineSentence,
+		normalizeSnapshot, formatValue, diffSnapshots, listDiff, wordDiff, conditionSentence, criterionText, routeText, documentSentence, timelineSentence,
 		actionView, parseMergeDetail, snapshotSections, SYSTEM_FIELDS,
 		// 화면
 		diffBodyHtml, createBodyHtml, deleteBodyHtml, mergeBodyHtml, detailKind, scholarshipName

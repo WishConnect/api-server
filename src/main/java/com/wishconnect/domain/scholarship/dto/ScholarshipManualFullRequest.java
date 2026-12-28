@@ -128,13 +128,15 @@ public record ScholarshipManualFullRequest(
 			@Schema(description = "통합 수정 시 기존 숫자 참조 보존용") List<Long> refIds,
 			@Schema(description = "통합 수정 시 기존 enum 코드 참조 보존용") List<String> refCodes,
 			@Schema(description = "단위와 비교 기준. 생략하면 내용이 같은 기존 조건의 값을 이어받고, 없으면 단위 미확인")
-			@Valid ConditionCriterionData criterion
+			@Valid ConditionCriterionData criterion,
+			@Schema(description = "통합 공고에서 걸리는 전형. 생략하면 내용이 같은 기존 조건의 값을 이어받고, 없으면 전형 미확인")
+			ConditionRouteData route
 	) {
 		public Condition(ConditionType conditionType, ConditionOperator operator,
 				ConditionNecessity necessity, Integer valueInt, Integer valueIntMax,
 				String valueString, List<String> refLabels) {
 			this(conditionType, operator, necessity, valueInt, valueIntMax,
-					valueString, refLabels, List.of(), List.of(), null);
+					valueString, refLabels, List.of(), List.of(), null, null);
 		}
 	}
 
